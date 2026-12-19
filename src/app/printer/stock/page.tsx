@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { useRouter } from "next/navigation";
-import Swal from "sweetalert2";
 import { supabase } from "@/lib/supabase";
-import { Package, Plus, TrendingUp, TrendingDown, Trash2 } from "lucide-react";
+import { Package, Plus, Trash2, TrendingDown, TrendingUp } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import Swal from "sweetalert2";
 import { StockSkeleton } from "./skeleton-loading-stock";
-import { PAPER_TYPES } from "../constants/paperTypes";
 
 const getStockBalanceColor = (balance: number) => {
   if (balance < 1000) return "text-red-500";
@@ -41,7 +40,17 @@ export default function StockPage() {
     "HISTORY",
   );
 
-  const [paperType, setPaperType] = useState(PAPER_TYPES[0]);
+  interface PaperType {
+    id: string;
+    name: string;
+  }
+
+  const [paperTypes, setPaperTypes] = useState<PaperType[]>([]);
+  const [paperType, setPaperType] = useState("");
+  const [loadingPaperTypes, setLoadingPaperTypes] = useState(true);
+  const [showPaperTypeModal, setShowPaperTypeModal] = useState(false);
+  const [managingPaperTypes, setManagingPaperTypes] = useState(false);
+
   const [qty, setQty] = useState("");
   const [description, setDescription] = useState("");
 
@@ -68,6 +77,7 @@ export default function StockPage() {
           setAccessStatus("allowed");
           fetchUserInfo();
           fetchTransactions();
+          fetchPaperTypes();
         } else {
           setAccessStatus("denied");
         }
@@ -89,6 +99,172 @@ export default function StockPage() {
         .eq("id", session.user.id)
         .single();
       if (data?.name) setUsername(data.name);
+    }
+  }
+
+  async function fetchPaperTypes() {
+    try {
+      setLoadingPaperTypes(true);
+
+      const { data, error } = await supabase
+        .from("paper_types")
+        .select("id, name")
+        .order("name", { ascending: true });
+
+      if (error) throw error;
+
+      const types = data || [];
+      setPaperTypes(types);
+
+      setPaperType((current) => {
+        if (types.some((type) => type.name === current)) {
+          return current;
+        }
+        return types[0]?.name || "";
+      });
+    } catch (error) {
+      Swal.fire({
+        icon: "error",
+        title: "ผิดพลาด",
+        text: "ไม่สามารถโหลดประเภทกระดาษได้",
+      });
+    } finally {
+      setLoadingPaperTypes(false);
+    }
+  }
+
+  // เพิ่มประเภทกระดาษ
+  async function handleAddPaperType() {
+    const result = await Swal.fire({
+      title: "เพิ่มประเภทกระดาษ",
+      input: "text",
+      inputPlaceholder: "กรอกชื่อประเภทกระดาษ",
+      showCancelButton: true,
+      confirmButtonText: "เพิ่ม",
+      cancelButtonText: "ยกเลิก",
+      inputValidator: (value) => {
+        if (!value?.trim()) return "กรุณากรอกชื่อประเภทกระดาษ";
+      },
+    });
+
+    if (!result.isConfirmed) return;
+
+    setManagingPaperTypes(true);
+
+    try {
+      const { error } = await supabase.rpc("add_paper_type", {
+        p_name: result.value.trim(),
+      });
+
+      if (error) throw error;
+
+      await fetchPaperTypes();
+
+      await Swal.fire({
+        icon: "success",
+        title: "เพิ่มประเภทกระดาษสำเร็จ",
+        timer: 1200,
+        showConfirmButton: false,
+      });
+    } catch (error) {
+      Swal.fire({
+        icon: "error",
+        title: "ไม่สามารถเพิ่มประเภทกระดาษได้",
+        text: (error as Error).message,
+      });
+    } finally {
+      setManagingPaperTypes(false);
+    }
+  }
+
+  // เปลี่ยนชื่อประเภทกระดาษ
+  async function handleRenamePaperType(oldName: string) {
+    const result = await Swal.fire({
+      title: "เปลี่ยนชื่อประเภทกระดาษ",
+      input: "text",
+      inputValue: oldName,
+      showCancelButton: true,
+      confirmButtonText: "บันทึก",
+      cancelButtonText: "ยกเลิก",
+      inputValidator: (value) => {
+        if (!value?.trim()) return "กรุณากรอกชื่อประเภทกระดาษ";
+      },
+    });
+
+    if (!result.isConfirmed) return;
+
+    const newName = result.value.trim();
+    if (newName === oldName) return;
+
+    setManagingPaperTypes(true);
+
+    try {
+      const { error } = await supabase.rpc("rename_paper_type", {
+        p_old_name: oldName,
+        p_new_name: newName,
+      });
+
+      if (error) throw error;
+
+      await Promise.all([fetchPaperTypes(), fetchTransactions()]);
+
+      await Swal.fire({
+        icon: "success",
+        title: "เปลี่ยนชื่อสำเร็จ",
+        text: "ประวัติการทำรายการได้รับการอัปเดตแล้ว",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch (error) {
+      Swal.fire({
+        icon: "error",
+        title: "ไม่สามารถเปลี่ยนชื่อได้",
+        text: (error as Error).message,
+      });
+    } finally {
+      setManagingPaperTypes(false);
+    }
+  }
+
+  // ลบประเภทกระดาษ
+  async function handleDeletePaperType(name: string) {
+    const result = await Swal.fire({
+      title: "ยืนยันการลบประเภทกระดาษ",
+      text: `ต้องการลบ "${name}" ใช่หรือไม่?`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#dc2626",
+      confirmButtonText: "ลบ",
+      cancelButtonText: "ยกเลิก",
+    });
+
+    if (!result.isConfirmed) return;
+
+    setManagingPaperTypes(true);
+
+    try {
+      const { error } = await supabase.rpc("delete_paper_type", {
+        p_name: name,
+      });
+
+      if (error) throw error;
+
+      await fetchPaperTypes();
+
+      await Swal.fire({
+        icon: "success",
+        title: "ลบประเภทกระดาษสำเร็จ",
+        timer: 1200,
+        showConfirmButton: false,
+      });
+    } catch (error) {
+      Swal.fire({
+        icon: "error",
+        title: "ไม่สามารถลบประเภทกระดาษได้",
+        text: (error as Error).message,
+      });
+    } finally {
+      setManagingPaperTypes(false);
     }
   }
 
@@ -115,14 +291,24 @@ export default function StockPage() {
 
   // Handled by checkAccess now
 
-  const balances = PAPER_TYPES.map((type) => {
+  const balanceTypes = Array.from(
+    new Set([
+      ...paperTypes.map((type) => type.name),
+      ...transactions.map((tx) => tx.paper_type),
+    ]),
+  );
+
+  const balances = balanceTypes.map((type) => {
     const typeTxs = transactions.filter((t) => t.paper_type === type);
+
     const tIn = typeTxs
       .filter((t) => t.transaction_type === "IN")
       .reduce((acc, t) => acc + t.qty, 0);
+
     const tOut = typeTxs
       .filter((t) => t.transaction_type === "OUT")
       .reduce((acc, t) => acc + t.qty, 0);
+
     return { type, balance: tIn - tOut };
   });
 
@@ -243,6 +429,14 @@ export default function StockPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!paperType) {
+      Swal.fire({
+        icon: "warning",
+        title: "ไม่มีประเภทกระดาษ",
+        text: "กรุณาเพิ่มประเภทกระดาษก่อนบันทึกรับเข้า",
+      });
+      return;
+    }
     const cleanQty = parseInt(qty);
     if (!cleanQty || cleanQty <= 0) {
       Swal.fire({
@@ -357,24 +551,40 @@ export default function StockPage() {
         {/* ── Left column: form + balances ── */}
         <div className="flex flex-col gap-4 lg:col-span-1">
           <div className="bg-white border border-[#D9E1E2] rounded-2xl p-5 shadow-sm">
-            <h2 className="text-[13px] font-black text-[#00263A] mb-4">
-              รับเข้ากระดาษ (Stock In)
-            </h2>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h2 className="text-[13px] font-black text-[#00263A]">
+                รับเข้ากระดาษ (Stock In)
+              </h2>
+
+              <button
+                type="button"
+                onClick={() => setShowPaperTypeModal(true)}
+                className="text-[11px] font-semibold text-[#0057B8] border border-[#0057B8]/30 rounded-lg px-3 py-2 hover:bg-[#EAF3FC] transition-colors"
+              >
+                จัดการประเภทกระดาษ
+              </button>
+            </div>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block mb-1.5 text-[11.5px] font-semibold text-slate-500 uppercase tracking-wider">
                   ประเภทกระดาษ
                 </label>
+
                 <select
                   className={`${inputCls} cursor-pointer`}
                   value={paperType}
                   onChange={(e) => setPaperType(e.target.value)}
+                  disabled={loadingPaperTypes || paperTypes.length === 0}
                 >
-                  {PAPER_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {type}
-                    </option>
-                  ))}
+                  {paperTypes.length === 0 ? (
+                    <option value="">ไม่มีประเภทกระดาษ</option>
+                  ) : (
+                    paperTypes.map((type) => (
+                      <option key={type.id} value={type.name}>
+                        {type.name}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
               <div>
@@ -581,6 +791,77 @@ export default function StockPage() {
           </div>
         </div>
       </div>
+      {showPaperTypeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#D9E1E2] px-5 py-4">
+              <h2 className="text-[15px] font-bold text-[#00263A]">
+                จัดการประเภทกระดาษ
+              </h2>
+
+              <button
+                type="button"
+                onClick={() => setShowPaperTypeModal(false)}
+                className="text-slate-400 hover:text-slate-700 text-xl"
+                disabled={managingPaperTypes}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-5">
+              <button
+                type="button"
+                onClick={handleAddPaperType}
+                disabled={managingPaperTypes}
+                className="w-full mb-4 flex items-center justify-center gap-2 rounded-lg bg-[#0057B8] py-2.5 text-white text-[13px] font-semibold hover:bg-[#004A9F] disabled:opacity-50"
+              >
+                <Plus className="w-4 h-4" />
+                เพิ่มประเภทกระดาษ
+              </button>
+
+              <div className="space-y-2 max-h-[400px] overflow-y-auto">
+                {paperTypes.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-slate-400">
+                    ยังไม่มีประเภทกระดาษ
+                  </p>
+                ) : (
+                  paperTypes.map((type) => (
+                    <div
+                      key={type.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#D9E1E2] p-3"
+                    >
+                      <span className="min-w-0 flex-1 text-[12px] font-medium text-[#00263A] break-words">
+                        {type.name}
+                      </span>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleRenamePaperType(type.name)}
+                          disabled={managingPaperTypes}
+                          className="rounded-lg bg-blue-50 px-3 py-2 text-[11px] font-semibold text-blue-600 hover:bg-blue-100 disabled:opacity-50"
+                        >
+                          แก้ไข
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePaperType(type.name)}
+                          disabled={managingPaperTypes}
+                          className="rounded-lg bg-red-50 p-2 text-red-500 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
