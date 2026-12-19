@@ -1,38 +1,42 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
-import Swal from "sweetalert2";
-import Modal from "../components/Modal";
-import { supabase } from "@/lib/supabase";
+import {
+  sortPrintingDateFormats,
+  type PrintingDateFormatRegistryRow,
+} from "@/lib/printingDateFormatRegistry";
 import {
   calculateProductExpiryDate,
   parseProductShelfLifeMonths,
   type ActualExpiryOffsetDays,
 } from "@/lib/productDate";
 import {
+  describeProductPrintingConfig,
+  validatePrintingConfig,
   type DateFormatSpec,
   type PrintingConfigV1,
   type ProductPrintingConfig,
-  describeProductPrintingConfig,
-  validatePrintingConfig,
 } from "@/lib/productPrinting";
 import {
-  sortPrintingDateFormats,
-  type PrintingDateFormatRegistryRow,
-} from "@/lib/printingDateFormatRegistry";
-import { isProductMonthlyJobType, SPECIAL_MONTHLY_JOB_LABELS, type ProductMonthlyJobType } from "@/lib/specialMonthlyPaper";
-import PrintingConfigBuilder from "./PrintingConfigBuilder";
-import PrintingDateFormatManager from "./PrintingDateFormatManager";
+  isProductMonthlyJobType,
+  SPECIAL_MONTHLY_JOB_LABELS,
+  type ProductMonthlyJobType,
+} from "@/lib/specialMonthlyPaper";
+import { supabase } from "@/lib/supabase";
 import {
-  Search,
-  Plus,
-  X,
   Check,
   Edit2,
-  Trash2,
-  Package,
   ListChecks,
+  Package,
+  Plus,
+  Search,
+  Trash2,
+  X,
 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Swal from "sweetalert2";
+import Modal from "../components/Modal";
+import PrintingConfigBuilder from "./PrintingConfigBuilder";
+import PrintingDateFormatManager from "./PrintingDateFormatManager";
 
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
@@ -72,7 +76,8 @@ const ACTUAL_EXPIRY_OPTIONS: Array<{
 
 function stableJsonStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableJsonStringify).join(",")}]`;
+  if (Array.isArray(value))
+    return `[${value.map(stableJsonStringify).join(",")}]`;
   const record = value as Record<string, unknown>;
   return `{${Object.keys(record)
     .sort()
@@ -88,7 +93,10 @@ function hasSamePrintingConfig(
 }
 
 function actualExpiryRuleLabel(value: ActualExpiryOffsetDays): string {
-  return ACTUAL_EXPIRY_OPTIONS.find((option) => option.value === value)?.label ?? "ไม่ระบุ";
+  return (
+    ACTUAL_EXPIRY_OPTIONS.find((option) => option.value === value)?.label ??
+    "ไม่ระบุ"
+  );
 }
 
 function isDateOnlyPrintingConfig(
@@ -105,7 +113,9 @@ function calendarLabel(calendar: DateFormatSpec["calendar"]): string {
   return calendar === "buddhist" ? "พ.ศ." : "ค.ศ.";
 }
 
-function monthCaseLabel(monthCase: DateFormatSpec["monthCase"] | undefined): string {
+function monthCaseLabel(
+  monthCase: DateFormatSpec["monthCase"] | undefined,
+): string {
   return monthCase === "upper"
     ? "ตัวพิมพ์ใหญ่ทั้งหมด"
     : monthCase === "lower"
@@ -132,7 +142,8 @@ function formatThaiDate(canonicalDate: string): string {
 export default function FgcodeManagement() {
   const [fgcodes, setFgcodes] = useState<FgcodeInterface[]>([]);
   const [showModal, setShowModal] = useState(false);
-  const [showPrintingDateFormatManager, setShowPrintingDateFormatManager] = useState(false);
+  const [showPrintingDateFormatManager, setShowPrintingDateFormatManager] =
+    useState(false);
   const [editingFgcode, setEditingFgcode] = useState<FgcodeInterface | null>(
     null,
   );
@@ -142,9 +153,13 @@ export default function FgcodeManagement() {
   const [qtyPerA3, setQtyPerA3] = useState("");
   const [defaultPaperType, setDefaultPaperType] = useState("");
   const [specialMonthlyEnabled, setSpecialMonthlyEnabled] = useState(false);
-  const [specialMonthlyJobType, setSpecialMonthlyJobType] = useState<ProductMonthlyJobType | "">("");
-  const [expiryOffsetDays, setExpiryOffsetDays] = useState<ActualExpiryOffsetDays>(0);
-  const [printingConfig, setPrintingConfig] = useState<ProductPrintingConfig>(null);
+  const [specialMonthlyJobType, setSpecialMonthlyJobType] = useState<
+    ProductMonthlyJobType | ""
+  >("");
+  const [expiryOffsetDays, setExpiryOffsetDays] =
+    useState<ActualExpiryOffsetDays>(0);
+  const [printingConfig, setPrintingConfig] =
+    useState<ProductPrintingConfig>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [userRole, setUserRole] = useState<string>("user");
   const [, setUserName] = useState("");
@@ -154,8 +169,15 @@ export default function FgcodeManagement() {
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [printingDateFormats, setPrintingDateFormats] = useState<PrintingDateFormatRegistryRow[]>([]);
-  const [printingDateFormatStatus, setPrintingDateFormatStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const [printingDateFormats, setPrintingDateFormats] = useState<
+    PrintingDateFormatRegistryRow[]
+  >([]);
+  const [printingDateFormatStatus, setPrintingDateFormatStatus] = useState<
+    "loading" | "loaded" | "error"
+  >("loading");
+  const [paperTypesList, setPaperTypesList] = useState<string[]>([
+    ...PAPER_TYPES,
+  ]);
   const [visibleCount, setVisibleCount] = useState(20);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -186,6 +208,14 @@ export default function FgcodeManagement() {
       return { actual: null };
     }
   }, [exp, expiryOffsetDays]);
+
+  const paperTypeOptions = useMemo(() => {
+    const list = [...paperTypesList];
+    if (defaultPaperType && !list.includes(defaultPaperType)) {
+      list.push(defaultPaperType);
+    }
+    return list;
+  }, [paperTypesList, defaultPaperType]);
 
   const fetchUserRole = async () => {
     const {
@@ -250,14 +280,28 @@ export default function FgcodeManagement() {
       return;
     }
 
-    setPrintingDateFormats(sortPrintingDateFormats(data as PrintingDateFormatRegistryRow[]));
+    setPrintingDateFormats(
+      sortPrintingDateFormats(data as PrintingDateFormatRegistryRow[]),
+    );
     setPrintingDateFormatStatus("loaded");
+  };
+
+  const fetchPaperTypes = async () => {
+    const { data, error } = await supabase
+      .from("paper_types")
+      .select("name") 
+      .order("name", { ascending: true });
+
+    if (!error && data && data.length > 0) {
+      setPaperTypesList(data.map((row) => row.name).filter(Boolean));
+    }
   };
 
   useEffect(() => {
     fetchFgcodes();
     fetchUserRole();
     fetchPrintingDateFormats();
+    fetchPaperTypes();
   }, []);
 
   const isAdminRole =
@@ -299,8 +343,15 @@ export default function FgcodeManagement() {
       });
       return;
     }
-    if (isAdminRole && specialMonthlyEnabled && !isProductMonthlyJobType(specialMonthlyJobType)) {
-      await AppSwal.fire({ icon: "warning", title: "กรุณาเลือกประเภทงานสำหรับสรุปรายเดือน" });
+    if (
+      isAdminRole &&
+      specialMonthlyEnabled &&
+      !isProductMonthlyJobType(specialMonthlyJobType)
+    ) {
+      await AppSwal.fire({
+        icon: "warning",
+        title: "กรุณาเลือกประเภทงานสำหรับสรุปรายเดือน",
+      });
       return;
     }
     const printingConfigValidation = validatePrintingConfig(printingConfig);
@@ -345,8 +396,10 @@ export default function FgcodeManagement() {
         ((cleanQtyPerA3 ?? "") === (currentQtyPerA3 ?? "") &&
           (defaultPaperType || "") ===
             (currentEditing.default_paper_type || "") &&
-          specialMonthlyEnabled === (currentEditing.special_monthly_report_enabled ?? false) &&
-          (specialMonthlyEnabled ? specialMonthlyJobType : null) === (currentEditing.special_monthly_job_type ?? null));
+          specialMonthlyEnabled ===
+            (currentEditing.special_monthly_report_enabled ?? false) &&
+          (specialMonthlyEnabled ? specialMonthlyJobType : null) ===
+            (currentEditing.special_monthly_job_type ?? null));
       const hasOtherProductFieldChange =
         cleanName !== (currentEditing.name || "") ||
         cleanExp !== (currentEditing.exp || "") ||
@@ -459,7 +512,9 @@ export default function FgcodeManagement() {
               to: calendarLabel(nextDateOnlyFormat.calendar),
             });
           }
-          if (currentDateOnlyFormat.monthCase !== nextDateOnlyFormat.monthCase) {
+          if (
+            currentDateOnlyFormat.monthCase !== nextDateOnlyFormat.monthCase
+          ) {
             changes.push({
               label: "ตัวพิมพ์ชื่อเดือน",
               from: monthCaseLabel(currentDateOnlyFormat.monthCase),
@@ -506,14 +561,27 @@ export default function FgcodeManagement() {
           to: defaultPaperType || "ไม่ระบุ",
         });
       }
-      if (isAdminRole && (specialMonthlyEnabled !== (currentEditing.special_monthly_report_enabled ?? false) ||
-          (specialMonthlyEnabled ? specialMonthlyJobType : null) !== (currentEditing.special_monthly_job_type ?? null))) {
+      if (
+        isAdminRole &&
+        (specialMonthlyEnabled !==
+          (currentEditing.special_monthly_report_enabled ?? false) ||
+          (specialMonthlyEnabled ? specialMonthlyJobType : null) !==
+            (currentEditing.special_monthly_job_type ?? null))
+      ) {
         changes.push({
           label: "สรุปกระดาษรายเดือนพิเศษ",
-          from: currentEditing.special_monthly_report_enabled && currentEditing.special_monthly_job_type
-            ? SPECIAL_MONTHLY_JOB_LABELS[currentEditing.special_monthly_job_type] : "ไม่รวม",
-          to: specialMonthlyEnabled && isProductMonthlyJobType(specialMonthlyJobType)
-            ? SPECIAL_MONTHLY_JOB_LABELS[specialMonthlyJobType] : "ไม่รวม",
+          from:
+            currentEditing.special_monthly_report_enabled &&
+            currentEditing.special_monthly_job_type
+              ? SPECIAL_MONTHLY_JOB_LABELS[
+                  currentEditing.special_monthly_job_type
+                ]
+              : "ไม่รวม",
+          to:
+            specialMonthlyEnabled &&
+            isProductMonthlyJobType(specialMonthlyJobType)
+              ? SPECIAL_MONTHLY_JOB_LABELS[specialMonthlyJobType]
+              : "ไม่รวม",
         });
       }
       const changesHtml = changes
@@ -579,8 +647,11 @@ export default function FgcodeManagement() {
           if (isAdminRole) {
             updatePayload.qty_per_a3 = qtyPerA3 ? parseInt(qtyPerA3, 10) : null;
             updatePayload.default_paper_type = defaultPaperType || null;
-            updatePayload.special_monthly_report_enabled = specialMonthlyEnabled;
-            updatePayload.special_monthly_job_type = specialMonthlyEnabled ? specialMonthlyJobType : null;
+            updatePayload.special_monthly_report_enabled =
+              specialMonthlyEnabled;
+            updatePayload.special_monthly_job_type = specialMonthlyEnabled
+              ? specialMonthlyJobType
+              : null;
           }
 
           const { error: updateError } = await supabase
@@ -644,7 +715,9 @@ export default function FgcodeManagement() {
           createPayload.qty_per_a3 = qtyPerA3 ? parseInt(qtyPerA3) : null;
           createPayload.default_paper_type = defaultPaperType || null;
           createPayload.special_monthly_report_enabled = specialMonthlyEnabled;
-          createPayload.special_monthly_job_type = specialMonthlyEnabled ? specialMonthlyJobType : null;
+          createPayload.special_monthly_job_type = specialMonthlyEnabled
+            ? specialMonthlyJobType
+            : null;
         }
         const { error } = await supabase.from("fgcode").insert(createPayload);
         if (error) throw error;
@@ -1049,7 +1122,9 @@ export default function FgcodeManagement() {
                           <span>มีรูปแบบพิเศษ</span>
                           <span aria-hidden="true">·</span>
                           <span className="min-w-0 break-words font-mono text-[10.5px] font-semibold">
-                            {describeProductPrintingConfig(fgcode.printing_config)}
+                            {describeProductPrintingConfig(
+                              fgcode.printing_config,
+                            )}
                           </span>
                         </span>
                       )}
@@ -1195,7 +1270,10 @@ export default function FgcodeManagement() {
                 </legend>
                 <div className="space-y-2 text-[13px] text-slate-700">
                   {ACTUAL_EXPIRY_OPTIONS.map((option) => (
-                    <label key={option.value} className="flex cursor-pointer items-center gap-2">
+                    <label
+                      key={option.value}
+                      className="flex cursor-pointer items-center gap-2"
+                    >
                       <input
                         type="radio"
                         name="actual-expiry-rule"
@@ -1208,8 +1286,14 @@ export default function FgcodeManagement() {
                 </div>
                 {previewDates.actual ? (
                   <div className="rounded-lg border border-[#00AEC7]/20 bg-[#EAF8FA] px-3 py-2 text-[12px] text-[#00263A]">
-                    <div className="flex justify-between gap-3"><span>วันผลิตตัวอย่าง</span><strong>{formatThaiDate("2026-12-12")}</strong></div>
-                    <div className="mt-1 flex justify-between gap-3"><span>วันหมดอายุจริง</span><strong>{formatThaiDate(previewDates.actual)}</strong></div>
+                    <div className="flex justify-between gap-3">
+                      <span>วันผลิตตัวอย่าง</span>
+                      <strong>{formatThaiDate("2026-12-12")}</strong>
+                    </div>
+                    <div className="mt-1 flex justify-between gap-3">
+                      <span>วันหมดอายุจริง</span>
+                      <strong>{formatThaiDate(previewDates.actual)}</strong>
+                    </div>
                   </div>
                 ) : (
                   <p className="rounded-lg border border-[#F1C400]/30 bg-[#FFF8D6] px-3 py-2 text-[12px] text-[#6E5B00]">
@@ -1257,7 +1341,7 @@ export default function FgcodeManagement() {
                     >
                       <option value="">ไม่กำหนดประเภทกระดาษ</option>
 
-                      {PAPER_TYPES.map((type) => (
+                      {paperTypeOptions.map((type) => (
                         <option key={type} value={type}>
                           {type}
                         </option>
@@ -1272,16 +1356,37 @@ export default function FgcodeManagement() {
               )}
               {isAdminRole && (
                 <fieldset className="border-t border-[#D9E1E2] pt-4 space-y-3">
-                  <legend className="text-sm font-bold text-[#00263A]">สรุปกระดาษรายเดือนพิเศษ</legend>
-                  <p className="text-xs text-slate-500">กลุ่มรายงานนี้แสดงในชื่อ งานคุณมิ้นท์</p>
+                  <legend className="text-sm font-bold text-[#00263A]">
+                    สรุปกระดาษรายเดือนพิเศษ
+                  </legend>
+                  <p className="text-xs text-slate-500">
+                    กลุ่มรายงานนี้แสดงในชื่อ งานคุณมิ้นท์
+                  </p>
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={specialMonthlyEnabled} onChange={(event) => setSpecialMonthlyEnabled(event.target.checked)} />
+                    <input
+                      type="checkbox"
+                      checked={specialMonthlyEnabled}
+                      onChange={(event) =>
+                        setSpecialMonthlyEnabled(event.target.checked)
+                      }
+                    />
                     รวมสินค้านี้ในสรุปรายเดือน
                   </label>
                   {specialMonthlyEnabled && (
-                    <label className="block text-sm">ประเภทงาน
-                      <select className={inputCls} value={specialMonthlyJobType} required
-                        onChange={(event) => setSpecialMonthlyJobType(isProductMonthlyJobType(event.target.value) ? event.target.value : "")}>
+                    <label className="block text-sm">
+                      ประเภทงาน
+                      <select
+                        className={inputCls}
+                        value={specialMonthlyJobType}
+                        required
+                        onChange={(event) =>
+                          setSpecialMonthlyJobType(
+                            isProductMonthlyJobType(event.target.value)
+                              ? event.target.value
+                              : "",
+                          )
+                        }
+                      >
                         <option value="">เลือกประเภทงาน</option>
                         <option value="business_card">นามบัตร</option>
                         <option value="brochure">Brochure</option>
