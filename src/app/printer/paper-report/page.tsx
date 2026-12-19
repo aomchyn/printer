@@ -1,38 +1,35 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
-import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
-import ExcelJS from "exceljs";
-import { saveAs } from "file-saver";
-import Swal from "sweetalert2";
-import {
-  Layers,
-  Download,
-  CalendarDays,
-  BarChart3,
-  Play,
-  MinusCircle,
-  X,
-  RotateCcw,
-  FileText,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-} from "lucide-react";
-import { PAPER_TYPES } from "../constants/paperTypes";
+import { getDepartmentShortCode, type Department } from "@/lib/departments";
 import {
   generateDocument,
   generateMergedDocumentsToSingleDocx,
 } from "@/lib/docxExport";
+import { getSignatureStoragePath } from "@/lib/signatureStorage";
+import { supabase } from "@/lib/supabase";
+import { useDepartments } from "@/lib/useDepartments";
+import ExcelJS from "exceljs";
+import { saveAs } from "file-saver";
+import {
+  BarChart3,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileText,
+  Layers,
+  Loader2,
+  MinusCircle,
+  Play,
+  RotateCcw,
+  X,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import Swal from "sweetalert2";
+import { PAPER_TYPES } from "../constants/paperTypes";
 import PaperReportSkeleton from "./skeleton-loading-paper-report";
 import SpecialMonthlySummary from "./SpecialMonthlySummary";
-import { getSignatureStoragePath } from "@/lib/signatureStorage";
-import {
-  getDepartmentShortCode,
-  type Department,
-} from "@/lib/departments";
-import { useDepartments } from "@/lib/useDepartments";
 
 interface DashboardOrderGroup {
   id: string;
@@ -96,10 +93,7 @@ interface CurrentUser {
 
 export default function PaperReportPage() {
   const router = useRouter();
-  const {
-    departments,
-    error: departmentsError,
-  } = useDepartments();
+  const { departments, error: departmentsError } = useDepartments();
   const [accessStatus, setAccessStatus] = useState<
     "checking" | "allowed" | "denied"
   >("checking");
@@ -684,9 +678,12 @@ export default function PaperReportPage() {
     if (idsToDelete.length === 0) return;
 
     try {
-      const { error: repErr } = await supabase.rpc("delete_paper_reports_individually", {
-        p_report_ids: idsToDelete,
-      });
+      const { error: repErr } = await supabase.rpc(
+        "delete_paper_reports_individually",
+        {
+          p_report_ids: idsToDelete,
+        },
+      );
       if (repErr) throw repErr;
 
       Swal.fire({
@@ -1066,15 +1063,14 @@ export default function PaperReportPage() {
         title: "⚠️ รีเซ็ตข้อมูลประจำสัปดาห์",
         html: `
           <div style="text-align: left; font-size: 14px; line-height: 1.8;">
-            <p>คุณกำลังจะ <strong style="color: #C8102E;">ลบข้อมูลทั้งหมด</strong> และ <strong style="color: #00B398;">ยกยอดสต็อคกระดาษใหม่</strong></p>
+            <p>ระบบจะ <strong style="color: #00B398;">เก็บประวัติ Paper Reports ไว้ในที่เก็บถาวร</strong> แล้วล้างข้อมูลของสัปดาห์นี้ และ <strong style="color: #00B398;">ยกยอดสต็อคกระดาษใหม่</strong></p>
             <hr style="margin: 10px 0;">
-            <p>⛔ สิ่งที่จะเกิดขึ้น:</p>
             <ul style="margin-left: 16px; list-style: disc;">
-              <li>ลบประวัติตัดสต็อค Manual และแดชบอร์ดทั้งหมด</li>
-              <li>ลบประวัติการรับเข้า-เบิกจ่ายกระดาษทั้งหมด</li>
-              <li style="color: #00B398; font-weight: bold;">คำนวณและยกยอดคงเหลือปัจจุบันไปเป็นรายการรับเข้าใหม่ (ยกยอดมา)</li>
+              <li>ล้างประวัติตัดสต็อค Manual และแดชบอร์ดของสัปดาห์นี้ออกจากหน้านี้</li>
+              <li>ล้างประวัติรับเข้า-เบิกจ่ายกระดาษ (สต็อคไม่หาย)</li>
+              <li style="color: #00B398; font-weight: bold;">ยกยอดคงเหลือปัจจุบันเป็นรายการรับเข้าใหม่</li>
+              <li>ยอดการใช้กระดาษยังดูย้อนหลังได้ที่หน้าสถิติ</li>
             </ul>
-            <p style="color: #C8102E; margin-top: 8px;"><strong>การดำเนินการนี้ไม่สามารถย้อนคืนได้!</strong></p>
           </div>
         `,
         icon: "warning",
@@ -1089,7 +1085,7 @@ export default function PaperReportPage() {
 
       const secondConfirm = await Swal.fire({
         title: "ยืนยันอีกครั้ง",
-        text: "กรุณายืนยันอีกครั้งว่าต้องการลบข้อมูลทั้งหมดและยกยอดกระดาษใหม่",
+        text: "กรุณายืนยันอีกครั้งว่าต้องการรีเซ็ตข้อมูลประจำสัปดาห์และยกยอดกระดาษใหม่",
         icon: "warning",
         showCancelButton: true,
         confirmButtonText: "ดำเนินการเลย",
@@ -1107,60 +1103,14 @@ export default function PaperReportPage() {
         didOpen: () => Swal.showLoading(),
       });
 
-      // 1. คำนวณยอดคงเหลือกระดาษแต่ละประเภทปัจจุบัน
-      const { data: allTxs, error: txFetchErr } = await supabase
-        .from("paper_transactions")
-        .select("paper_type, transaction_type, qty");
-      if (txFetchErr) throw txFetchErr;
-
-      const balances: Record<string, number> = {};
-      if (allTxs) {
-        allTxs.forEach((tx) => {
-          const pt = tx.paper_type;
-          if (!pt) return;
-          if (!balances[pt]) balances[pt] = 0;
-          if (tx.transaction_type === "IN") balances[pt] += tx.qty;
-          else if (tx.transaction_type === "OUT") balances[pt] -= tx.qty;
-        });
-      }
-
-      // 2. ลบข้อมูล paper_transactions ทั้งหมด
-      const { error: delTxErr } = await supabase
-        .from("paper_transactions")
-        .delete()
-        .neq("id", "00000000-0000-0000-0000-000000000000");
-      if (delTxErr) throw delTxErr;
-
-      // 3. ลบ paper_reports ทั้งหมด
-      const { error: delReportErr } = await supabase
-        .from("paper_reports")
-        .delete()
-        .gt("id", 0);
-      if (delReportErr) throw delReportErr;
-
-      // 4. บันทึกยกยอดคงเหลือ (เฉพาะกระดาษที่ยอดมากกว่า 0)
-      const carryForwardInserts = Object.entries(balances)
-        .filter(([, balance]) => balance > 0)
-        .map(([pt, balance]) => ({
-          paper_type: pt,
-          transaction_type: "IN",
-          qty: balance,
-          description: "ยกยอดสต็อคคงเหลือจากการรีเซ็ตประจำสัปดาห์",
-          date: new Date().toLocaleDateString("en-CA", {
-            timeZone: "Asia/Bangkok",
-          }),
-        }));
-
-      if (carryForwardInserts.length > 0) {
-        const { error: insertErr } = await supabase
-          .from("paper_transactions")
-          .insert(carryForwardInserts);
-        if (insertErr) throw insertErr;
-      }
+      // archive + ลบ + ยกยอด ทำใน transaction เดียวฝั่ง database
+      // ถ้าขั้นไหนพัง ข้อมูลทั้งหมดจะไม่ถูกลบ
+      const { error } = await supabase.rpc("reset_paper_weekly");
+      if (error) throw error;
 
       await Swal.fire({
         title: "✅ รีเซ็ตและยกยอดสำเร็จ",
-        text: "ลบข้อมูล Paper Reports ทั้งหมดเรียบร้อยแล้ว",
+        text: "เก็บประวัติและยกยอดสต็อคเรียบร้อยแล้ว",
         icon: "success",
         confirmButtonText: "รับทราบ",
         confirmButtonColor: "#0057B8",
@@ -2903,10 +2853,7 @@ export default function PaperReportPage() {
                     >
                       <option value="">-- เลือกหน่วยงาน --</option>
                       {manualDepartmentOptions.map((department) => (
-                        <option
-                          key={department.id}
-                          value={department.value}
-                        >
+                        <option key={department.id} value={department.value}>
                           {department.code} — {department.name}
                           {!department.is_active ? " (ปิดใช้งาน)" : ""}
                         </option>
