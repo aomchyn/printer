@@ -140,6 +140,9 @@ export default function PaperReportPage() {
   }, []);
 
   const [productsList, setProductsList] = useState<ProductRecord[]>([]);
+  const [paperTypesList, setPaperTypesList] = useState<string[]>([
+    ...PAPER_TYPES,
+  ]);
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
   const [, setIsExporting] = useState(false);
   const actionLock = useRef(false);
@@ -179,6 +182,14 @@ export default function PaperReportPage() {
     }
     return departments;
   }, [departments, mdDept]);
+
+  const manualPaperTypeOptions = useMemo(() => {
+    const list = [...paperTypesList];
+    if (mdPaperType && !list.includes(mdPaperType)) {
+      list.push(mdPaperType);
+    }
+    return list;
+  }, [paperTypesList, mdPaperType]);
 
   useEffect(() => {
     if (mdProduct) {
@@ -407,6 +418,16 @@ export default function PaperReportPage() {
       });
 
       const formattedOrders = Array.from(groupedOrders.values());
+
+      // ── ดึงรายชื่อประเภทกระดาษจากตาราง paper_types ──
+      const { data: ptData } = await supabase
+        .from("paper_types")
+        .select("name") // *ปรับชื่อคอลัมน์ตามจริง เช่น name, paper_type หรือ label
+        .order("name", { ascending: true });
+
+      if (ptData && ptData.length > 0) {
+        setPaperTypesList(ptData.map((row) => row.name).filter(Boolean));
+      }
       setRawOrders(allData);
       setPrintOrders(formattedOrders);
       setMonthlyRevision((value) => value + 1);
@@ -2972,7 +2993,7 @@ export default function PaperReportPage() {
                     onChange={(e) => setMdPaperType(e.target.value)}
                     className={`w-full border rounded-lg p-2.5 text-[13px] focus:ring-2 ${mdPaperType ? "bg-[#E6F8F4] border-[#00B398]/20 text-[#003B32] focus:ring-emerald-500/20 focus:border-[#00B398]" : "border-[#C8102E]/20 text-[#9B0B23] bg-[#FCEAEC] focus:ring-rose-500/20 focus:border-[#C8102E]"}`}
                   >
-                    {PAPER_TYPES.map((pt) => (
+                    {manualPaperTypeOptions.map((pt) => (
                       <option key={pt} value={pt}>
                         {pt}
                       </option>
