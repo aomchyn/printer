@@ -1,9 +1,5 @@
 "use client";
 
-import React, { useMemo, useState, useEffect, useRef } from "react";
-import { supabase } from "@/lib/supabase";
-import Swal from "sweetalert2";
-import { ImagePlus, X } from "lucide-react";
 import {
   calculateProductExpiryDate,
   parseProductShelfLifeMonths,
@@ -13,14 +9,19 @@ import {
   describeProductPrintingConfig,
   formatProductDate,
   renderPrintingTemplate,
-  type ProductPrintingConfig,
   validatePrintingConfig,
+  type ProductPrintingConfig,
 } from "@/lib/productPrinting";
+import { supabase } from "@/lib/supabase";
+import { ImagePlus, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import Swal from "sweetalert2";
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
   cancelButtonColor: "#75787B",
   confirmButtonText: "รับทราบ",
 });
+import DigitBox from "../components/DigitBox";
 
 export interface OrderInterface {
   id?: number;
@@ -28,6 +29,10 @@ export interface OrderInterface {
   orderTime: string;
   orderDateTime: string;
   orderType: string;
+  isUrgent?: boolean;
+  requiredDate?: string;
+  requiredHour?: string;
+  requiredMinute?: string;
   lotNumber: string;
   productId: string;
   productName: string;
@@ -108,10 +113,18 @@ function formatOrderDate(canonicalDate: string): string {
 function createInitialOrderData(): OrderInterface {
   const now = new Date();
   return {
-    orderDate: now.toISOString().split("T")[0],
-    orderTime: now.toTimeString().split(" ")[0].substring(0, 5),
+    orderDate: now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }),
+    orderTime: now.toLocaleTimeString("en-GB", {
+      timeZone: "Asia/Bangkok",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
     orderDateTime: now.toISOString(),
     orderType: "พิมพ์ฉลาก",
+    isUrgent: false,
+    requiredDate: "",
+    requiredHour: "",
+    requiredMinute: "",
     lotNumber: "",
     productId: "",
     productName: "",
@@ -145,6 +158,11 @@ export default function OrderPage() {
   >(null);
   const [hasValidActualExpiryOffset, setHasValidActualExpiryOffset] =
     useState(true);
+  const { requiredDate, requiredHour, requiredMinute } = orderData;
+  const requiredAt =
+    requiredDate && requiredHour && requiredMinute
+      ? `${requiredDate}T${requiredHour}:${requiredMinute}:00+07:00`
+      : "";
 
   // ✅ ย้ายฟังก์ชันขึ้นก่อน useEffect
   const fetchUserInfo = async () => {
@@ -271,9 +289,7 @@ export default function OrderPage() {
       productId: product.id,
       productName: product.name,
       productExp,
-      actualExpiryOffsetDays: hasValidExpiryOffset
-        ? expiryOffsetCandidate
-        : 0,
+      actualExpiryOffsetDays: hasValidExpiryOffset ? expiryOffsetCandidate : 0,
       printingConfig,
       expiryDate:
         shelfLifeError || !hasValidExpiryOffset
@@ -459,6 +475,17 @@ export default function OrderPage() {
       setOrderData((prev) => ({ ...prev, expiryDate: canonicalExpiryDate }));
     }
 
+    if (
+      orderData.isUrgent &&
+      (!requiredAt || new Date(requiredAt).getTime() <= Date.now())
+    ) {
+      await AppSwal.fire({
+        icon: "warning",
+        title: "กรุณาระบุเวลาที่ต้องการ",
+        text: "งานด่วนต้องระบุวันและเวลาที่ต้องการ และต้องเป็นเวลาในอนาคต",
+      });
+      return;
+    }
     let imageHtml = "";
     if (imagePreview) {
       imageHtml = `
@@ -472,24 +499,95 @@ export default function OrderPage() {
             `;
     }
 
+    const trimmedNotes = orderData.notes?.trim();
+    const hasNotes = Boolean(trimmedNotes && trimmedNotes !== "-");
+
+    const isDueToday =
+      Boolean(orderData.isUrgent) &&
+      requiredDate ===
+        new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+
+    const confirmRows: {
+      label: string;
+      value: string;
+      isUrgentRow?: boolean;
+    }[] = [
+      {
+        label: orderData.isUrgent ? "🚨 ความเร่งด่วน" : "⏱️ ความเร่งด่วน",
+        value: isDueToday
+          ? "ด่วน ภายในวันนี้"
+          : orderData.isUrgent
+            ? "งานด่วน"
+            : "งานปกติ",
+        isUrgentRow: Boolean(orderData.isUrgent),
+      },
+      ...(orderData.isUrgent && requiredAt
+        ? [
+            {
+              label: "⏰ ต้องการภายใน",
+              value: formatRequiredAt(requiredAt),
+              isUrgentRow: true,
+            },
+          ]
+        : []),
+      { label: "🔢 เลขลอต", value: orderData.lotNumber },
+      { label: "🏷️ รหัสสินค้า", value: orderData.productId },
+      { label: "📝 ชื่อสินค้า", value: orderData.productName },
+      {
+        label: "🔢 จำนวน",
+        value: Number(orderData.quantity).toLocaleString(),
+      },
+      {
+        label: "📅 วันที่ผลิต",
+        value: formatOrderDate(orderData.productionDate),
+      },
+      {
+        label: "📅 วันหมดอายุจริง",
+        value: formatOrderDate(canonicalExpiryDate),
+      },
+      ...(orderData.productExp
+        ? [
+            {
+              label: "⏳ อายุผลิตภัณฑ์",
+              value: `${orderData.productExp} เดือน`,
+            },
+          ]
+        : []),
+      ...(hasNotes ? [{ label: "📋 หมายเหตุ", value: trimmedNotes! }] : []),
+    ];
+
     const confirm = await AppSwal.fire({
       icon: "question",
       title: "ยืนยันการบันทึก?",
       html: `
-                <div style="font-family: sans-serif;">
-                    <table style="width:100%; border-collapse:collapse; font-size:13px; margin:auto;">
-                        <tr><td style="padding:4px 6px; color:#4b5563;">📦 ประเภท</td><td style="padding:4px 6px; font-weight:600;">${orderData.orderType}</td></tr>
-                        <tr style="background:#f9fafb;"><td style="padding:4px 6px; color:#4b5563;">🔢 เลขลอต</td><td style="padding:4px 6px; font-weight:600;">${orderData.lotNumber}</td></tr>
-                        <tr><td style="padding:4px 6px; color:#4b5563;">🏷️ รหัสสินค้า</td><td style="padding:4px 6px; font-weight:600;">${orderData.productId}</td></tr>
-                        <tr style="background:#f9fafb;"><td style="padding:4px 6px; color:#4b5563;">📝 ชื่อสินค้า</td><td style="padding:4px 6px; font-weight:600;">${orderData.productName}</td></tr>
-                        <tr><td style="padding:4px 6px; color:#4b5563;">🔢 จำนวน</td><td style="padding:4px 6px; font-weight:600;">${orderData.quantity}</td></tr>
-                        <tr style="background:#f9fafb;"><td style="padding:4px 6px; color:#4b5563;">📅 วันที่ผลิต</td><td style="padding:4px 6px; font-weight:600;">${orderData.productionDate}</td></tr>
-                        <tr><td style="padding:4px 6px; color:#4b5563;">📅 วันหมดอายุจริง</td><td style="padding:4px 6px; font-weight:600;">${canonicalExpiryDate}</td></tr>
-                        <tr style="background:#f9fafb;"><td style="padding:4px 6px; color:#4b5563;">📋 หมายเหตุ</td><td style="padding:4px 6px; font-weight:600;">${orderData.notes || "-"}</td></tr>
-                    </table>
-                    ${imageHtml}
-                </div>
+        <div style="font-family: sans-serif; text-align: left;">
+          <table style="width:100%; border-collapse:collapse; font-size:13px; margin:auto;">
+            ${confirmRows
+              .map(
+                (row, index) => `
+              <tr style="background:${
+                row.isUrgentRow
+                  ? "#FCEAEC"
+                  : index % 2 === 1
+                    ? "#f9fafb"
+                    : "#ffffff"
+              };">
+                <td style="padding:7px 8px; color:${
+                  row.isUrgentRow ? "#9B0B23" : "#4b5563"
+                }; white-space:nowrap; vertical-align:top;">${row.label}</td>
+                <td style="padding:7px 8px; font-weight:${
+                  row.isUrgentRow ? "800" : "600"
+                }; color:${
+                  row.isUrgentRow ? "#C8102E" : "#101820"
+                }; text-align:right; word-break:break-word;">${row.value}</td>
+              </tr>
             `,
+              )
+              .join("")}
+          </table>
+          ${imageHtml}
+        </div>
+      `,
       showCancelButton: true,
       confirmButtonText: "ยืนยัน",
       cancelButtonText: "ยกเลิก",
@@ -554,6 +652,11 @@ export default function OrderPage() {
           order_time: orderData.orderTime,
           order_datetime: orderData.orderDateTime,
           order_type: orderData.orderType,
+          is_urgent: Boolean(orderData.isUrgent),
+          required_at:
+            orderData.isUrgent && requiredAt
+              ? new Date(requiredAt).toISOString()
+              : null,
           lot_number: orderData.lotNumber,
           product_id: orderData.productId,
           product_name: orderData.productName,
@@ -602,8 +705,7 @@ export default function OrderPage() {
       const usedLatestProductConfig =
         storedDataIsValid &&
         (stored.product_exp !== orderData.productExp ||
-          stored.expiry_offset_days_used !==
-            orderData.actualExpiryOffsetDays ||
+          stored.expiry_offset_days_used !== orderData.actualExpiryOffsetDays ||
           stableJsonStringify(storedConfigCandidate) !==
             stableJsonStringify(orderData.printingConfig) ||
           stored.expiry_date !== canonicalExpiryDate);
@@ -660,6 +762,35 @@ export default function OrderPage() {
       return `${orderData.orderDate}, ${orderData.orderTime}`;
     }
   };
+
+  function toLocalInputValue(date: Date): string {
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+  }
+
+  function formatRequiredAt(value: string): string {
+    const timeZone = "Asia/Bangkok";
+    const required = new Date(value);
+
+    const toDate = (date: Date) =>
+      date.toLocaleDateString("en-GB", {
+        timeZone,
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      });
+
+    const time = required.toLocaleTimeString("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    const date = toDate(required);
+    const day = date === toDate(new Date()) ? "วันนี้" : date;
+
+    return `${day} ${time} น.`;
+  }
 
   const getRequiredFieldStyle = (
     value: string | number,
@@ -845,6 +976,101 @@ export default function OrderPage() {
                 </div>
               </div>
 
+              {/* งานด่วน */}
+              <div className="md:col-span-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOrderData((prev) => ({
+                      ...prev,
+                      isUrgent: !prev.isUrgent,
+                      requiredDate: "",
+                      requiredHour: "",
+                      requiredMinute: "",
+                    }))
+                  }
+                  aria-pressed={Boolean(orderData.isUrgent)}
+                  className={`w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border font-bold text-[13px] transition-all duration-200 ${
+                    orderData.isUrgent
+                      ? "bg-[#FCEAEC] border-[#C8102E] text-[#9B0B23] shadow-sm shadow-[#C8102E]/10"
+                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100/70"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="text-base leading-none">
+                      {orderData.isUrgent ? "🚨" : "⏱️"}
+                    </span>
+                    <span>
+                      {orderData.isUrgent
+                        ? "งานด่วน (Urgent Order)"
+                        : "ตั้งเป็นงานด่วน (Mark as Urgent)"}
+                    </span>
+                  </span>
+                  <span
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                      orderData.isUrgent ? "bg-[#C8102E]" : "bg-slate-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        orderData.isUrgent ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </span>
+                </button>
+                {orderData.isUrgent && (
+                  <fieldset className="mt-3">
+                    <legend className="text-[12px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                      ต้องการภายในวันและเวลา{" "}
+                      <span className="text-[#C8102E]">*</span>
+                    </legend>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-x-6">
+                      <input
+                        type="date"
+                        aria-label="วันที่ต้องการ"
+                        value={orderData.requiredDate || ""}
+                        min={new Date().toLocaleDateString("en-CA", {
+                          timeZone: "Asia/Bangkok",
+                        })}
+                        onChange={(e) =>
+                          setOrderData((prev) => ({
+                            ...prev,
+                            requiredDate: e.target.value,
+                          }))
+                        }
+                        required
+                        className={`${getRequiredFieldStyle(orderData.requiredDate || "")} h-12`}
+                      />
+                      <div
+                        className={`${getRequiredFieldStyle(requiredHour && requiredMinute ? "ok" : "")} flex h-12 items-center gap-2`}
+                      >
+                        <DigitBox
+                          label="ชั่วโมง"
+                          max={23}
+                          value={requiredHour || ""}
+                          onChange={(requiredHour) =>
+                            setOrderData((prev) => ({ ...prev, requiredHour }))
+                          }
+                        />
+                        <span className="font-bold text-[#00263A]">:</span>
+                        <DigitBox
+                          label="นาที"
+                          max={59}
+                          value={requiredMinute || ""}
+                          onChange={(requiredMinute) =>
+                            setOrderData((prev) => ({
+                              ...prev,
+                              requiredMinute,
+                            }))
+                          }
+                        />
+                        <span className="text-slate-500">น.</span>
+                      </div>
+                    </div>
+                  </fieldset>
+                )}
+              </div>
+
               {/* เลขลอต */}
               <div>
                 <label className="block text-[12px] font-bold text-slate-500 uppercase tracking-wider mb-2">
@@ -986,16 +1212,45 @@ export default function OrderPage() {
                     ข้อมูลสินค้าและกฎที่ใช้กับ Order นี้
                   </h2>
                   {productConfigurationError ? (
-                    <p className="mt-2 rounded-lg border border-[#C8102E]/25 bg-[#FCEAEC] px-3 py-2 text-[12px] font-semibold text-[#9B0B23]" role="alert">
+                    <p
+                      className="mt-2 rounded-lg border border-[#C8102E]/25 bg-[#FCEAEC] px-3 py-2 text-[12px] font-semibold text-[#9B0B23]"
+                      role="alert"
+                    >
                       {productConfigurationError}
                     </p>
                   ) : (
                     <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-2">
-                      <div className="flex items-start justify-between gap-3"><dt className="text-[#5F6B70]">อายุผลิตภัณฑ์</dt><dd className="font-bold text-[#00263A]">{orderData.productExp ? `${orderData.productExp} เดือน` : "ไม่ระบุ"}</dd></div>
-                      <div className="flex items-start justify-between gap-3"><dt className="text-[#5F6B70]">รูปแบบวันหมดอายุ</dt><dd className="font-bold text-[#00263A]">{actualExpiryRuleLabel(orderData.actualExpiryOffsetDays)}</dd></div>
-                      <div className="flex items-start justify-between gap-3"><dt className="text-[#5F6B70]">รูปแบบการพิมพ์</dt><dd className="font-bold text-[#00263A]">{printingConfigLabel(orderData.printingConfig)}</dd></div>
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="text-[#5F6B70]">อายุผลิตภัณฑ์</dt>
+                        <dd className="font-bold text-[#00263A]">
+                          {orderData.productExp
+                            ? `${orderData.productExp} เดือน`
+                            : "ไม่ระบุ"}
+                        </dd>
+                      </div>
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="text-[#5F6B70]">รูปแบบวันหมดอายุ</dt>
+                        <dd className="font-bold text-[#00263A]">
+                          {actualExpiryRuleLabel(
+                            orderData.actualExpiryOffsetDays,
+                          )}
+                        </dd>
+                      </div>
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="text-[#5F6B70]">รูปแบบการพิมพ์</dt>
+                        <dd className="font-bold text-[#00263A]">
+                          {printingConfigLabel(orderData.printingConfig)}
+                        </dd>
+                      </div>
                       {printedExpiryRuleLabel(orderData.printingConfig) && (
-                        <div className="flex items-start justify-between gap-3"><dt className="text-[#5F6B70]">วันที่ EXP ที่พิมพ์</dt><dd className="font-bold text-[#00263A]">{printedExpiryRuleLabel(orderData.printingConfig)}</dd></div>
+                        <div className="flex items-start justify-between gap-3">
+                          <dt className="text-[#5F6B70]">
+                            วันที่ EXP ที่พิมพ์
+                          </dt>
+                          <dd className="font-bold text-[#00263A]">
+                            {printedExpiryRuleLabel(orderData.printingConfig)}
+                          </dd>
+                        </div>
                       )}
                     </dl>
                   )}
@@ -1063,27 +1318,52 @@ export default function OrderPage() {
               )}
 
               {orderData.productionDate && orderData.expiryDate && (
-                <div className="md:col-span-2 min-w-0 rounded-xl border border-[#0057B8]/15 bg-[#EAF3FC] p-4" aria-live="polite">
+                <div
+                  className="md:col-span-2 min-w-0 rounded-xl border border-[#0057B8]/15 bg-[#EAF3FC] p-4"
+                  aria-live="polite"
+                >
                   <h2 className="text-[12px] font-black uppercase tracking-wider text-[#00263A]">
                     วันที่และข้อความสำหรับพิมพ์
                   </h2>
                   <dl className="mt-3 grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2">
-                    <div className="flex items-start justify-between gap-3"><dt className="text-[#5F6B70]">วันที่ผลิต</dt><dd className="font-bold text-[#00263A]">{formatOrderDate(orderData.productionDate)}</dd></div>
-                    <div className="flex items-start justify-between gap-3"><dt className="text-[#5F6B70]">วันหมดอายุจริง</dt><dd className="font-bold text-[#00263A]">{formatOrderDate(orderData.expiryDate)}</dd></div>
+                    <div className="flex items-start justify-between gap-3">
+                      <dt className="text-[#5F6B70]">วันที่ผลิต</dt>
+                      <dd className="font-bold text-[#00263A]">
+                        {formatOrderDate(orderData.productionDate)}
+                      </dd>
+                    </div>
+                    <div className="flex items-start justify-between gap-3">
+                      <dt className="text-[#5F6B70]">วันหมดอายุจริง</dt>
+                      <dd className="font-bold text-[#00263A]">
+                        {formatOrderDate(orderData.expiryDate)}
+                      </dd>
+                    </div>
                   </dl>
                   <div className="mt-3 border-t border-[#0057B8]/15 pt-3">
-                    <p className="text-[12px] font-semibold text-[#5F6B70]">รูปแบบที่ต้องพิมพ์</p>
+                    <p className="text-[12px] font-semibold text-[#5F6B70]">
+                      รูปแบบที่ต้องพิมพ์
+                    </p>
                     {printingPreview?.status === "ready" && (
-                      <p className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-white px-3 py-2 font-mono text-[13px] text-[#00263A]">{printingPreview.text}</p>
+                      <p className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-white px-3 py-2 font-mono text-[13px] text-[#00263A]">
+                        {printingPreview.text}
+                      </p>
                     )}
                     {printingPreview?.status === "not_configured" && (
-                      <p className="mt-1 text-[13px] text-[#5F6B70]">ยังไม่ได้กำหนดรูปแบบการพิมพ์</p>
+                      <p className="mt-1 text-[13px] text-[#5F6B70]">
+                        ยังไม่ได้กำหนดรูปแบบการพิมพ์
+                      </p>
                     )}
                     {printingPreview?.status === "incomplete" && (
-                      <p className="mt-1 text-[13px] font-semibold text-[#A88700]">กรุณากรอก LOT เพื่อดูข้อความสำหรับพิมพ์</p>
+                      <p className="mt-1 text-[13px] font-semibold text-[#A88700]">
+                        กรุณากรอก LOT เพื่อดูข้อความสำหรับพิมพ์
+                      </p>
                     )}
-                    {(printingPreview?.status === "invalid_config" || printingPreview?.status === "invalid_input") && (
-                      <p className="mt-1 text-[13px] font-semibold text-[#C8102E]">ไม่สามารถสร้างตัวอย่างการพิมพ์ได้ กรุณาตรวจสอบข้อมูลสินค้า</p>
+                    {(printingPreview?.status === "invalid_config" ||
+                      printingPreview?.status === "invalid_input") && (
+                      <p className="mt-1 text-[13px] font-semibold text-[#C8102E]">
+                        ไม่สามารถสร้างตัวอย่างการพิมพ์ได้
+                        กรุณาตรวจสอบข้อมูลสินค้า
+                      </p>
                     )}
                   </div>
                 </div>
@@ -1221,6 +1501,7 @@ export default function OrderPage() {
                     !orderData.expiryDate ||
                     !orderData.quantity ||
                     !!productConfigurationError ||
+                    (orderData.isUrgent && !requiredAt) ||
                     uploading
                   }
                 >

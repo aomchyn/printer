@@ -1,0 +1,1 @@
+alter table public.orders add column required_at timestamptz;

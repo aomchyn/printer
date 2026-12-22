@@ -1,29 +1,5 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { supabase } from "@/lib/supabase";
-import Swal from "sweetalert2";
-import { useRouter } from "next/navigation";
-import {
-  Check,
-  Undo,
-  Edit2,
-  Trash2,
-  UserCircle,
-  CheckCircle2,
-  Clock,
-  X,
-  Printer,
-  FileQuestion,
-  Search,
-  Copy,
-  Layers,
-  ArrowUp,
-  ChevronDown,
-} from "lucide-react";
-import EditHistory from "../components/EditHistory";
-import { DashboardSkeleton } from "./loading-skeleton";
-import Modal from "../components/Modal";
 import {
   calculateProductExpiryDate,
   parseProductShelfLifeMonths,
@@ -32,21 +8,72 @@ import {
 import {
   formatProductDate,
   renderPrintingTemplate,
-  type ProductPrintingConfig,
   validatePrintingConfig,
+  type ProductPrintingConfig,
 } from "@/lib/productPrinting";
-
+import { supabase } from "@/lib/supabase";
+import {
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Copy,
+  Edit2,
+  FileQuestion,
+  Layers,
+  Printer,
+  Search,
+  Trash2,
+  Undo,
+  UserCircle,
+  X,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Swal from "sweetalert2";
+import DigitBox from "../components/DigitBox";
+import EditHistory from "../components/EditHistory";
+import Modal from "../components/Modal";
+import { DashboardSkeleton } from "./loading-skeleton";
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
   cancelButtonColor: "#75787B",
   confirmButtonText: "รับทราบ",
 });
+
+const bangkokDay = (d: Date) =>
+  d.toLocaleDateString("en-GB", {
+    timeZone: "Asia/Bangkok",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+
+function formatRequired(iso?: string | null): string {
+  if (!iso) return "ไม่ระบุ";
+  const time = new Date(iso).toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Bangkok",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${bangkokDay(new Date(iso))} ${time} น.`;
+}
+
+function urgentLabel(iso?: string | null): string {
+  if (!iso) return "งานด่วน";
+  if (new Date(iso).getTime() <= Date.now()) return "เกินกำหนด";
+  return bangkokDay(new Date(iso)) === bangkokDay(new Date())
+    ? "ด่วนภายในวันนี้"
+    : "งานด่วน";
+}
 export interface OrderInterface {
   id: number;
   order_date: string;
   order_time: string;
   order_datetime: string;
   order_type?: string;
+  is_urgent?: boolean;
   lot_number: string;
   product_id: string;
   product_name: string;
@@ -87,6 +114,7 @@ export interface OrderInterface {
   reconciled_at?: string | null;
   qty_per_a3_used?: number | null;
   target_a3?: number | null;
+  required_at: string | null;
 }
 
 type AudioContextWindow = Window &
@@ -274,6 +302,12 @@ export default function DashboardPage() {
   const [focusedOrderId, setFocusedOrderId] = useState<number | null>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [isPendingFilePanelOpen, setIsPendingFilePanelOpen] = useState(false);
+  const [due, setDue] = useState({ date: "", hour: "", minute: "" });
+
+  const dueIso =
+  editingOrder?.is_urgent && due.date && due.hour && due.minute
+    ? new Date(`${due.date}T${due.hour}:${due.minute}:00+07:00`).toISOString()
+    : null;
 
   // ✅ สต็อคกระดาษ A3 — เฉพาะ moderator/assistant_moderator
   const [productMetaMap, setProductMetaMap] = useState<
@@ -574,6 +608,23 @@ export default function DashboardPage() {
 
   const sortedOrders = useMemo(() => {
     return [...orders].sort((a, b) => {
+      const aActiveUrgent = Boolean(
+        a.is_urgent && !a.is_cancelled && !a.is_verified,
+      );
+      const bActiveUrgent = Boolean(
+        b.is_urgent && !b.is_cancelled && !b.is_verified,
+      );
+
+      if (aActiveUrgent !== bActiveUrgent) {
+        return aActiveUrgent ? -1 : 1;
+      }
+
+      if (aActiveUrgent) {
+  const dueA = a.required_at ? Date.parse(a.required_at) : Infinity;
+  const dueB = b.required_at ? Date.parse(b.required_at) : Infinity;
+  if (dueA !== dueB) return dueA - dueB;
+} 
+
       const timeA = new Date(a.updated_at || a.created_at).getTime();
       const timeB = new Date(b.updated_at || b.created_at).getTime();
       return timeB - timeA;
@@ -777,6 +828,15 @@ export default function DashboardPage() {
         if (oldType !== newType)
           changeDetails.push(`ประเภท: ${oldType} ➡️ ${newType}`);
 
+                // ความเร่งด่วน
+        const oldUrgent = Boolean(original.is_urgent);
+        const newUrgent = Boolean(editingOrder.is_urgent);
+        if (oldUrgent !== newUrgent) {
+          changeDetails.push(
+            `ความเร่งด่วน: ${oldUrgent ? "งานด่วน" : "งานปกติ"} ➡️ ${newUrgent ? "งานด่วน" : "งานปกติ"}`,
+          );
+        }
+
         // เลขลอต
         const oldLot = displayVal(original.lot_number);
         const newLot = displayVal(editingOrder.lot_number);
@@ -811,6 +871,20 @@ export default function DashboardPage() {
         if (oldNotes !== newNotes)
           changeDetails.push(`หมายเหตุ: ${oldNotes} ➡️ ${newNotes}`);
       }
+
+      if (editingOrder.is_urgent && !dueIso) {
+  await AppSwal.fire({ icon: "warning", title: "กรุณาระบุเวลาที่ต้องการ" });
+  setIsSaving(false);
+  return;
+}
+const oldDue = original?.required_at
+  ? new Date(original.required_at).getTime()
+  : 0;
+if (oldDue !== (dueIso ? new Date(dueIso).getTime() : 0)) {
+  changeDetails.push(
+    `ต้องการภายใน: ${formatRequired(original?.required_at)} ➡️ ${formatRequired(dueIso)}`,
+  );
+}
 
       if (changeDetails.length === 0) {
         AppSwal.fire({
@@ -867,6 +941,8 @@ export default function DashboardPage() {
 
       const updateData = {
         order_type: editingOrder.order_type,
+        is_urgent: Boolean(editingOrder.is_urgent),
+        required_at: dueIso,
         lot_number: editingOrder.lot_number,
         quantity: parsedQuantity,
         production_date: editingOrder.production_date,
@@ -875,6 +951,7 @@ export default function DashboardPage() {
         updated_at: now,
         updated_by: editorName,
         edit_summary: summary,
+
       };
 
       const { error } = await supabase
@@ -935,6 +1012,17 @@ export default function DashboardPage() {
       });
       return;
     }
+
+    const local = order.required_at
+  ? new Date(order.required_at).toLocaleString("sv-SE", {
+      timeZone: "Asia/Bangkok",
+    })
+  : "";
+setDue({
+  date: local.slice(0, 10),
+  hour: local.slice(11, 13),
+  minute: local.slice(14, 16),
+});
     setEditingOrder({ ...order });
     setEditingQuantity(String(order.quantity ?? ""));
   };
@@ -2666,6 +2754,11 @@ export default function DashboardPage() {
                               : "🔖 ปั๊มถุง"}
                           </span>
                         )}
+                                                {order.is_urgent && !order.is_cancelled && (
+                          <span className="bg-[#C8102E] text-white text-[9.5px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider shrink-0 shadow-sm animate-pulse">
+                           🚨 {order.is_verified ? "งานด่วน" : urgentLabel(order.required_at)} 
+                          </span>
+                        )}
                         {order.is_cancelled && (
                           <span className="bg-[#C8102E] text-white text-[9px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-widest shrink-0 shadow-sm">
                             ยกเลิกแล้ว
@@ -2874,15 +2967,90 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                <div className="p-5 flex-1 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 sm:gap-4 text-[13px]">
-                    <span className="text-[#5F6B70] font-bold uppercase tracking-wider text-[11px] shrink-0">
-                      เวลาสั่ง (Order Time):
-                    </span>
-                    <span className="font-bold text-slate-700 sm:text-right">
-                      {formatThaiDateTimeFromISO(order.created_at)}
-                    </span>
-                  </div>
+              <div className="p-5 flex-1 space-y-4">
+ {order.is_urgent && order.required_at && (() => {
+  const status = urgentLabel(order.required_at);
+  const isOverdue = !order.is_verified && status === "เกินกำหนด";
+  const isToday = !order.is_verified && status === "ด่วนภายในวันนี้";
+
+  return (
+    <div
+      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
+        isOverdue
+          ? "border-[#C8102E]/40 border-l-4 border-l-[#C8102E] bg-[#FCEAEC] text-[#9B0B23]"
+          : isToday
+            ? "border-[#FF6A13]/35 border-l-4 border-l-[#FF6A13] bg-[#FFF4EC] text-[#9A3412]"
+            : "border-[#C8102E]/20 border-l-4 border-l-[#C8102E]/60 bg-[#FDF6F7] text-[#9B0B23]"
+      }`}
+    >
+      {/* ฝั่งซ้าย: ไอคอน + หัวข้อ + สถานะ */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+            isOverdue
+              ? "bg-[#C8102E] text-white shadow-sm"
+              : isToday
+                ? "bg-[#FF6A13] text-white shadow-sm"
+                : "bg-[#C8102E]/10 text-[#C8102E]"
+          }`}
+        >
+          <Clock className="h-4 w-4" />
+        </span>
+
+        <div className="min-w-0 leading-tight">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider opacity-75">
+            ต้องการภายใน
+          </div>
+          {!order.is_verified && (
+            <div className="mt-0.5 flex items-center gap-1.5 text-[12px] font-black">
+              {(isToday || isOverdue) && (
+                <span className="relative flex h-2 w-2 shrink-0">
+                  <span
+                    className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+                      isOverdue ? "bg-[#C8102E]" : "bg-[#FF6A13]"
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      isOverdue ? "bg-[#C8102E]" : "bg-[#FF6A13]"
+                    }`}
+                  />
+                </span>
+              )}
+              <span className="truncate">{status}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ฝั่งขวา: วันและเวลาที่ต้องการ */}
+      <div className="shrink-0 text-right leading-tight">
+        <div className="text-[13px] font-black tabular-nums">
+          {bangkokDay(new Date(order.required_at)) === bangkokDay(new Date())
+  ? "วันนี้"
+  : bangkokDay(new Date(order.required_at))}
+        </div>
+        <div className="mt-0.5 text-[12px] font-bold tabular-nums opacity-85">
+          {new Date(order.required_at).toLocaleTimeString("en-GB", {
+            timeZone: "Asia/Bangkok",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}{" "}
+          น.
+        </div>
+      </div>
+    </div>
+  );
+})()}
+
+  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 sm:gap-4 text-[13px]">
+    <span className="text-[#5F6B70] font-bold uppercase tracking-wider text-[11px] shrink-0">
+      เวลาสั่ง (Order Time):
+    </span>
+    <span className="font-bold text-slate-700 sm:text-right">
+      {formatThaiDateTimeFromISO(order.created_at)}
+    </span>
+  </div>
                   <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1 sm:gap-4 text-[13px]">
                     <span className="text-[#5F6B70] font-bold uppercase tracking-wider text-[11px] shrink-0">
                       ผู้สั่ง (Created By):
@@ -3304,6 +3472,67 @@ export default function DashboardPage() {
                     🔖 ปั๊มถุง
                   </label>
                 </div>
+              </div>
+
+                            {/* ความเร่งด่วน */}
+              <div className="min-w-0 space-y-1.5">
+                <label className="block text-sm font-bold text-slate-500 uppercase tracking-wider">
+                  ความเร่งด่วน (Priority)
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingOrder({
+                      ...editingOrder,
+                      is_urgent: !editingOrder.is_urgent,
+                    })
+                  }
+                  aria-pressed={Boolean(editingOrder.is_urgent)}
+                  className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-bold transition-all duration-200 ${
+                    editingOrder.is_urgent
+                      ? "bg-[#FCEAEC] border-[#C8102E] text-[#9B0B23] shadow-sm shadow-[#C8102E]/10"
+                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100/70"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="text-base leading-none">
+                      {editingOrder.is_urgent ? "🚨" : "⏱️"}
+                    </span>
+                    <span>
+                      {editingOrder.is_urgent ? "งานด่วน" : "งานปกติ (ไม่ด่วน)"}
+                    </span>
+                  </span>
+                  <span
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                      editingOrder.is_urgent ? "bg-[#C8102E]" : "bg-slate-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        editingOrder.is_urgent
+                          ? "translate-x-6"
+                          : "translate-x-1"
+                      }`}
+                    />
+                  </span>
+                                </button>
+
+                {editingOrder.is_urgent && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="date"
+                      aria-label="วันที่ต้องการ"
+                      value={due.date}
+                      onChange={(e) => setDue({ ...due, date: e.target.value })}
+                      className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3"
+                    />
+                    <DigitBox label="ชั่วโมง" max={23} value={due.hour}
+                      onChange={(hour) => setDue((p) => ({ ...p, hour }))} />
+                    <span className="font-bold">:</span>
+                    <DigitBox label="นาที" max={59} value={due.minute}
+                      onChange={(minute) => setDue((p) => ({ ...p, minute }))} />
+                  </div>
+                )}
               </div>
 
               <div className="min-w-0 space-y-1.5">
