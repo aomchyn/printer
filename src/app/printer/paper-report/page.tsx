@@ -27,6 +27,7 @@ import {
 import { useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
+import DigitBox from "../components/DigitBox";
 import { PAPER_TYPES } from "../constants/paperTypes";
 import PaperReportSkeleton from "./skeleton-loading-paper-report";
 import SpecialMonthlySummary from "./SpecialMonthlySummary";
@@ -45,6 +46,8 @@ interface DashboardOrderGroup {
   remarks: string[];
   productId: string;
   entries: PaperReportEntry[];
+  is_urgent: boolean;
+  urgent_due_at?: string | null;
 }
 
 interface ProductRecord {
@@ -78,6 +81,8 @@ interface PaperReportRecord {
   remark?: string | null;
   report_type?: string | null;
   created_at?: string | null;
+  is_urgent?: boolean | null;
+  urgent_due_at?: string | null;
 }
 
 interface PaperReportEntry extends PaperReportRecord {
@@ -159,6 +164,15 @@ export default function PaperReportPage() {
   const [mdWasteA3Remark, setMdWasteA3Remark] = useState("");
   const [mdLot, setMdLot] = useState("");
   const [mdDept, setMdDept] = useState("");
+  const [mdIsUrgent, setMdIsUrgent] = useState(false);
+  const [mdUrgentDate, setMdUrgentDate] = useState("");
+  const [mdUrgentHour, setMdUrgentHour] = useState("");
+  const [mdUrgentMinute, setMdUrgentMinute] = useState("");
+
+  const mdUrgentDueAt =
+    mdUrgentDate && mdUrgentHour && mdUrgentMinute
+      ? `${mdUrgentDate}T${mdUrgentHour.padStart(2, "0")}:${mdUrgentMinute.padStart(2, "0")}:00+07:00`
+      : "";
   const [mdProductSearch, setMdProductSearch] = useState("");
   const [showMdDropdown, setShowMdDropdown] = useState(false);
 
@@ -397,6 +411,14 @@ export default function PaperReportPage() {
           existing.wasteQty += wasteQty;
           existing.wasteA3 += wasteA3;
           existing.remarks.push(...initialRemarks);
+          existing.is_urgent = existing.is_urgent || Boolean(o.is_urgent);
+          if (
+            o.urgent_due_at &&
+            (!existing.urgent_due_at ||
+              o.urgent_due_at < existing.urgent_due_at)
+          ) {
+            existing.urgent_due_at = o.urgent_due_at;
+          }
           existing.entries.push(entry);
         } else {
           groupedOrders.set(groupKey, {
@@ -413,6 +435,8 @@ export default function PaperReportPage() {
             remarks: initialRemarks,
             productId: productId,
             entries: [entry],
+            is_urgent: Boolean(o.is_urgent),
+            urgent_due_at: o.urgent_due_at || null,
           });
         }
       });
@@ -548,6 +572,8 @@ export default function PaperReportPage() {
           remarks: initialRemarks,
           productId,
           entries: [{ ...o, date: entryDate, paper_type: pt }],
+          is_urgent: Boolean(o.is_urgent),
+          urgent_due_at: o.urgent_due_at || null,
         };
 
         if (!grouped[pt]) grouped[pt] = [];
@@ -681,6 +707,10 @@ export default function PaperReportPage() {
     setMdWasteA3Remark("");
     setMdLot("");
     setMdDept("");
+    setMdIsUrgent(false);
+    setMdUrgentDate("");
+    setMdUrgentHour("");
+    setMdUrgentMinute("");
   };
 
   const handleDeleteOrderGroup = async (group: DashboardOrderGroup) => {
@@ -766,6 +796,29 @@ export default function PaperReportPage() {
     setMdRemarks(manualEntry.remark || "");
     setMdLot(manualEntry.lot_number || "");
     setMdDept(manualEntry.department || "");
+    setMdIsUrgent(Boolean(manualEntry.is_urgent));
+    if (manualEntry.urgent_due_at) {
+      const d = new Date(manualEntry.urgent_due_at);
+      const datePart = d.toLocaleDateString("en-CA", {
+        timeZone: "Asia/Bangkok",
+      });
+      const timePart = d.toLocaleTimeString("en-GB", {
+        timeZone: "Asia/Bangkok",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const [h, m] = timePart.split(":");
+      setMdUrgentDate(datePart);
+      setMdUrgentHour(h || "");
+      setMdUrgentMinute(m || "");
+      editOriginalValues.current.urgentDueAt = `${datePart}T${h}:${m}:00+07:00`;
+    } else {
+      setMdUrgentDate("");
+      setMdUrgentHour("");
+      setMdUrgentMinute("");
+      editOriginalValues.current.urgentDueAt = "";
+    }
+
     // Store original values for change detection
     editOriginalValues.current = {
       product: manualEntry.product_id || "",
@@ -780,6 +833,10 @@ export default function PaperReportPage() {
       remark: manualEntry.remark || "",
       lot: manualEntry.lot_number || "",
       dept: manualEntry.department || "",
+      isUrgent: manualEntry.is_urgent ? "true" : "false",
+      urgentDueAt: manualEntry.urgent_due_at
+        ? `${new Date(manualEntry.urgent_due_at).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" })}T${new Date(manualEntry.urgent_due_at).toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })}:00+07:00`
+        : "",
     };
 
     setShowManualModal(true);
@@ -812,19 +869,31 @@ export default function PaperReportPage() {
         if (!confirm.isConfirmed) return;
       }
 
-      if (!mdQty || Number(mdQty) <= 0) {
-        const confirmA3 = await Swal.fire({
-          title: "เป้าหมาย A3 เป็น 0",
-          text: "ต้องการบันทึกการตัดสต็อคด้วยเป้าหมาย 0 ใบ A3 หรือไม่?",
+      if (manualDeductCalc.totalA3 <= 0) {
+        Swal.fire({
+          title: "ไม่สามารถบันทึกได้",
+          text: "กรุณาระบุจำนวนชิ้นที่สั่ง หรือกรอก A3 ดีเพิ่มเติม / A3 เสีย อย่างน้อย 1 ใบ",
           icon: "warning",
-          showCancelButton: true,
-          confirmButtonColor: "#0057B8",
-          cancelButtonColor: "#C8102E",
-          confirmButtonText: "ดำเนินการต่อ",
-          cancelButtonText: "ยกเลิก",
+          confirmButtonText: "รับทราบ",
+          confirmButtonColor: "#C8102E",
         });
-        if (!confirmA3.isConfirmed) return;
+        return;
       }
+
+      if (
+        mdIsUrgent &&
+        (!mdUrgentDueAt || new Date(mdUrgentDueAt).getTime() <= Date.now())
+      ) {
+        Swal.fire({
+          title: "กรุณาระบุวันและเวลาที่ด่วน",
+          text: "งานด่วนต้องระบุวันและเวลาที่ต้องการ และต้องเป็นเวลาในอนาคต",
+          icon: "warning",
+          confirmButtonText: "รับทราบ",
+          confirmButtonColor: "#C8102E",
+        });
+        return;
+      }
+
       if ((Number(mdWasteQty) || 0) > 0 && !mdWasteQtyRemark.trim()) {
         Swal.fire(
           "ข้อมูลไม่ครบ",
@@ -857,7 +926,10 @@ export default function PaperReportPage() {
           mdWasteQtyRemark === orig.wasteQtyRemark &&
           mdRemarks === orig.remark &&
           mdLot === orig.lot &&
-          mdDept === orig.dept;
+          mdDept === orig.dept &&
+          (mdIsUrgent ? "true" : "false") === (orig.isUrgent || "false") &&
+          (mdUrgentDueAt || "") === (orig.urgentDueAt || "");
+
         if (noChanges) {
           Swal.fire({
             title: "ไม่มีการเปลี่ยนแปลง",
@@ -925,14 +997,21 @@ export default function PaperReportPage() {
         <div style="text-align: left; font-size: 14px; line-height: 1.6;">
             <p><strong>สินค้า:</strong> ${prodName}</p>
             <p><strong>ประเภทกระดาษ:</strong> ${mdPaperType}</p>
-            <p><strong>Lot Number:</strong> ${mdLot}</p>
-            <p><strong>หน่วยงาน:</strong> ${mdDept}</p>
-            <hr style="margin: 10px 0;">
-            <p><strong>เป้าหมายการผลิต:</strong> ${Number(mdTargetQty).toLocaleString()} ชิ้น</p>
-            <p><strong>A3 ใช้ (รวมเสีย):</strong> ${manualDeductCalc.totalA3.toLocaleString()} ใบ</p>
+           <p><strong>Lot Number:</strong> ${mdLot}</p>
+<p><strong>หน่วยงาน:</strong> ${mdDept}</p>
+<hr style="margin: 10px 0;">
+<p><strong>เป้าหมายการผลิต:</strong> ${Number(mdTargetQty).toLocaleString()} ชิ้น</p>
+<p><strong>A3 ใช้ (รวมเสีย):</strong> ${manualDeductCalc.totalA3.toLocaleString()} ใบ</p>
+<p><strong>ความเร่งด่วน:</strong> ${
+          mdIsUrgent
+            ? `<span style="color:#C8102E;font-weight:bold;">🚨 งานด่วน (กำหนดส่ง: ${new Date(mdUrgentDueAt).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} น.)</span>`
+            : "งานปกติ"
+        }</p>
+
             ${Number(mdGoodA3) > 0 ? `<p><strong>A3 ดีเพิ่มเติม:</strong> ${Number(mdGoodA3).toLocaleString()} ใบ</p>` : ""}
             ${Number(mdWasteA3) > 0 ? `<p><strong>A3 เสีย:</strong> ${Number(mdWasteA3).toLocaleString()} ใบ</p>` : ""}
             ${Number(mdWasteQty) > 0 ? `<p><strong>ชิ้นเสีย:</strong> ${Number(mdWasteQty).toLocaleString()} ชิ้น</p>` : ""}
+
         </div>
       `,
         icon: "question",
@@ -984,6 +1063,11 @@ export default function PaperReportPage() {
             waste_a3_remark: mdWasteA3Remark || null,
             waste_qty_remark: mdWasteQtyRemark || null,
             remark: mdRemarks || null,
+            is_urgent: mdIsUrgent,
+            urgent_due_at:
+              mdIsUrgent && mdUrgentDueAt
+                ? new Date(mdUrgentDueAt).toISOString()
+                : null,
           })
           .eq("id", editReportId);
         if (reportErr) throw reportErr;
@@ -1004,6 +1088,11 @@ export default function PaperReportPage() {
             waste_a3_remark: mdWasteA3Remark || null,
             waste_qty_remark: mdWasteQtyRemark || null,
             remark: mdRemarks || null,
+            is_urgent: mdIsUrgent,
+            urgent_due_at:
+              mdIsUrgent && mdUrgentDueAt
+                ? new Date(mdUrgentDueAt).toISOString()
+                : null,
             created_by: userName,
           })
           .select()
@@ -1960,8 +2049,29 @@ export default function PaperReportPage() {
                                           {order.department}
                                         </td>
                                         <td className="p-4">
-                                          <div className="font-bold text-[14px] text-[#101820]">
-                                            {order.lotName}
+                                          <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="font-bold text-[14px] text-[#101820]">
+                                              {order.lotName}
+                                            </span>
+                                            {order.is_urgent && (
+                                              <span className="inline-flex items-center gap-1 rounded-full bg-[#FCEAEC] border border-[#C8102E]/25 px-2 py-0.5 text-[10px] font-bold text-[#C8102E]">
+                                                🚨 ด่วน
+                                                {order.urgent_due_at && (
+                                                  <span className="font-normal">
+                                                    (
+                                                    {new Date(
+                                                      order.urgent_due_at,
+                                                    ).toLocaleString("th-TH", {
+                                                      day: "numeric",
+                                                      month: "short",
+                                                      hour: "2-digit",
+                                                      minute: "2-digit",
+                                                    })}{" "}
+                                                    น.)
+                                                  </span>
+                                                )}
+                                              </span>
+                                            )}
                                           </div>
                                           <div className="text-[12px] text-[#8A9498] uppercase">
                                             {order.productName}
@@ -2089,8 +2199,29 @@ export default function PaperReportPage() {
                                   >
                                     <div className="flex justify-between items-start mb-3">
                                       <div>
-                                        <div className="font-bold text-[14px] text-[#101820]">
-                                          {order.lotName}
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span className="font-bold text-[14px] text-[#101820]">
+                                            {order.lotName}
+                                          </span>
+                                          {order.is_urgent && (
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FCEAEC] border border-[#C8102E]/25 px-2 py-0.5 text-[10px] font-bold text-[#C8102E]">
+                                              🚨 ด่วน
+                                              {order.urgent_due_at && (
+                                                <span className="font-normal">
+                                                  (
+                                                  {new Date(
+                                                    order.urgent_due_at,
+                                                  ).toLocaleString("th-TH", {
+                                                    day: "numeric",
+                                                    month: "short",
+                                                    hour: "2-digit",
+                                                    minute: "2-digit",
+                                                  })}{" "}
+                                                  น.)
+                                                </span>
+                                              )}
+                                            </span>
+                                          )}
                                         </div>
                                         <div className="text-[12px] text-[#5F6B70] uppercase mt-0.5 leading-tight">
                                           {order.productName}
@@ -2656,8 +2787,29 @@ export default function PaperReportPage() {
                                     <div className="flex items-start gap-2">
                                       <Play className="w-3 h-3 text-[#B8C4C8] fill-slate-300 mt-1 shrink-0" />
                                       <div>
-                                        <div className="font-bold text-[13px] text-[#101820]">
-                                          {order.lotName}
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span className="font-bold text-[13px] text-[#101820]">
+                                            {order.lotName}
+                                          </span>
+                                          {order.is_urgent && (
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FCEAEC] border border-[#C8102E]/25 px-2 py-0.5 text-[10px] font-bold text-[#C8102E]">
+                                              🚨 ด่วน
+                                              {order.urgent_due_at && (
+                                                <span className="font-normal">
+                                                  (
+                                                  {new Date(
+                                                    order.urgent_due_at,
+                                                  ).toLocaleString("th-TH", {
+                                                    day: "numeric",
+                                                    month: "short",
+                                                    hour: "2-digit",
+                                                    minute: "2-digit",
+                                                  })}{" "}
+                                                  น.)
+                                                </span>
+                                              )}
+                                            </span>
+                                          )}
                                         </div>
                                         <div className="text-[11px] text-[#5F6B70] mt-0.5">
                                           {order.productName}
@@ -2729,8 +2881,29 @@ export default function PaperReportPage() {
                                 <div className="flex items-start gap-2">
                                   <Play className="w-3 h-3 text-[#B8C4C8] fill-slate-300 mt-1 shrink-0" />
                                   <div>
-                                    <div className="font-bold text-[14px] text-[#101820]">
-                                      {order.lotName}
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="font-bold text-[14px] text-[#101820]">
+                                        {order.lotName}
+                                      </span>
+                                      {order.is_urgent && (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FCEAEC] border border-[#C8102E]/25 px-2 py-0.5 text-[10px] font-bold text-[#C8102E]">
+                                          🚨 ด่วน
+                                          {order.urgent_due_at && (
+                                            <span className="font-normal">
+                                              (
+                                              {new Date(
+                                                order.urgent_due_at,
+                                              ).toLocaleString("th-TH", {
+                                                day: "numeric",
+                                                month: "short",
+                                                hour: "2-digit",
+                                                minute: "2-digit",
+                                              })}{" "}
+                                              น.)
+                                            </span>
+                                          )}
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="text-[12px] text-[#5F6B70] uppercase mt-0.5 leading-tight">
                                       {order.productName}
@@ -2836,10 +3009,13 @@ export default function PaperReportPage() {
           <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200 flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-[#D9E1E2] flex justify-between items-center bg-[#F5F7F8] shrink-0">
               <h3 className="text-[16px] font-bold text-[#101820]">
-                ตัดสต็อคกระดาษ Manual
+                {editReportId
+                  ? "แก้ไขข้อมูลรายงานกระดาษ"
+                  : "ตัดสต็อคกระดาษ Manual"}
               </h3>
               <button
-                onClick={() => setShowManualModal(false)}
+                type="button"
+                onClick={closeManualModal}
                 className="text-[#8A9498] hover:text-[#5F6B70] transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -2991,7 +3167,11 @@ export default function PaperReportPage() {
                   <select
                     value={mdPaperType}
                     onChange={(e) => setMdPaperType(e.target.value)}
-                    className={`w-full border rounded-lg p-2.5 text-[13px] focus:ring-2 ${mdPaperType ? "bg-[#E6F8F4] border-[#00B398]/20 text-[#003B32] focus:ring-emerald-500/20 focus:border-[#00B398]" : "border-[#C8102E]/20 text-[#9B0B23] bg-[#FCEAEC] focus:ring-rose-500/20 focus:border-[#C8102E]"}`}
+                    className={`w-full border rounded-lg p-2.5 text-[13px] focus:ring-2 ${
+                      mdPaperType
+                        ? "bg-[#E6F8F4] border-[#00B398]/20 text-[#003B32] focus:ring-emerald-500/20 focus:border-[#00B398]"
+                        : "border-[#C8102E]/20 text-[#9B0B23] bg-[#FCEAEC] focus:ring-rose-500/20 focus:border-[#C8102E]"
+                    }`}
                   >
                     {manualPaperTypeOptions.map((pt) => (
                       <option key={pt} value={pt}>
@@ -2999,6 +3179,100 @@ export default function PaperReportPage() {
                       </option>
                     ))}
                   </select>
+                </div>
+                <div>
+                  <label className="block text-[13px] font-bold text-[#5F6B70] mb-1.5">
+                    ความเร่งด่วน
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMdIsUrgent((prev) => {
+                        const next = !prev;
+                        if (!next) {
+                          setMdUrgentDate("");
+                          setMdUrgentHour("");
+                          setMdUrgentMinute("");
+                        }
+                        return next;
+                      })
+                    }
+                    className={`w-full flex items-center justify-between rounded-lg border px-3 py-2.5 text-[13px] font-bold transition-colors ${
+                      mdIsUrgent
+                        ? "bg-[#FCEAEC] border-[#C8102E]/40 text-[#C8102E]"
+                        : "bg-[#F5F7F8] border-[#D9E1E2] text-[#5F6B70]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span>{mdIsUrgent ? "🚨" : "⏱️"}</span>
+                      <span>
+                        {mdIsUrgent ? "งานด่วน" : "งานปกติ (ไม่ด่วน)"}
+                      </span>
+                    </span>
+                    <span
+                      className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors ${
+                        mdIsUrgent ? "bg-[#C8102E]" : "bg-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                          mdIsUrgent ? "translate-x-5" : "translate-x-1"
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {mdIsUrgent && (
+                    <fieldset className="mt-3">
+                      <legend className="text-[12px] font-bold text-[#C8102E] mb-1.5">
+                        ต้องการภายในวันและเวลา{" "}
+                        <span className="text-[#C8102E]">*</span>
+                      </legend>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <input
+                          type="date"
+                          aria-label="วันที่ต้องการ"
+                          value={mdUrgentDate}
+                          min={new Date().toLocaleDateString("en-CA", {
+                            timeZone: "Asia/Bangkok",
+                          })}
+                          onChange={(e) => setMdUrgentDate(e.target.value)}
+                          required
+                          className={`w-full h-11 rounded-lg border px-3 text-[13px] font-medium focus:outline-none focus:ring-2 ${
+                            mdUrgentDate
+                              ? "bg-[#E6F8F4] border-[#00B398]/30 text-[#003B32] focus:ring-emerald-500/20 focus:border-[#00B398]"
+                              : "bg-[#FCEAEC] border-[#C8102E]/40 text-[#9B0B23] focus:ring-red-500/20 focus:border-[#C8102E]"
+                          }`}
+                        />
+                        <div
+                          className={`w-full h-11 rounded-lg border px-3 flex items-center gap-2 text-[13px] font-medium focus-within:ring-2 ${
+                            mdUrgentHour && mdUrgentMinute
+                              ? "bg-[#E6F8F4] border-[#00B398]/30 text-[#003B32] focus-within:ring-emerald-500/20 focus-within:border-[#00B398]"
+                              : "bg-[#FCEAEC] border-[#C8102E]/40 text-[#9B0B23] focus-within:ring-red-500/20 focus-within:border-[#C8102E]"
+                          }`}
+                        >
+                          <DigitBox
+                            label="ชั่วโมง"
+                            max={23}
+                            value={mdUrgentHour}
+                            onChange={setMdUrgentHour}
+                          />
+                          <span className="font-bold text-[#00263A]">:</span>
+                          <DigitBox
+                            label="นาที"
+                            max={59}
+                            value={mdUrgentMinute}
+                            onChange={setMdUrgentMinute}
+                          />
+                          <span className="text-[#5F6B70]">น.</span>
+                        </div>
+                      </div>
+                      {!mdUrgentDueAt && (
+                        <p className="mt-1 text-[11px] text-[#C8102E] font-medium">
+                          กรุณาระบุวันที่และเวลาที่ด่วนให้ครบถ้วน
+                        </p>
+                      )}
+                    </fieldset>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
@@ -3296,7 +3570,7 @@ export default function PaperReportPage() {
               <div className="px-6 py-4 border-t border-[#D9E1E2] bg-white shrink-0 flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setShowManualModal(false)}
+                  onClick={closeManualModal}
                   className="flex-1 px-4 py-2.5 border border-[#D9E1E2] text-[#5F6B70] rounded-xl text-[13px] font-bold hover:bg-[#F5F7F8] transition-colors"
                 >
                   ยกเลิก
