@@ -30,6 +30,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
 import DigitBox from "../components/DigitBox";
 import { PAPER_TYPES } from "../constants/paperTypes";
+import DailyCheckModal from "./DailyCheckModal";
 import PaperReportSkeleton from "./skeleton-loading-paper-report";
 import SpecialMonthlySummary from "./SpecialMonthlySummary";
 
@@ -125,6 +126,8 @@ export default function PaperReportPage() {
     new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }),
   );
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+
+  const [showDailyCheck, setShowDailyCheck] = useState(false);
 
   // Accordion state
   const [expandedSections, setExpandedSections] = useState<
@@ -785,7 +788,7 @@ export default function PaperReportPage() {
     fetchOrders();
   };
 
-   const renderUrgentDone = (group: DashboardOrderGroup) => {
+  const renderUrgentDone = (group: DashboardOrderGroup) => {
     const urgent = group.entries.filter((e) => e.is_urgent);
     if (urgent.length === 0) return null;
     if (urgent.every((e) => e.completed_at)) {
@@ -1909,6 +1912,21 @@ export default function PaperReportPage() {
           >
             <MinusCircle className="w-3.5 h-3.5" /> ตัดสต็อค Manual
           </button>
+
+          <button
+            onClick={() => setShowDailyCheck(true)}
+            disabled={isLoadingOrders}
+            className="bg-[#0057B8] text-white px-3 py-1.5 rounded-lg text-[12px] font-semibold disabled:opacity-50"
+          >
+            เช็คยอดวันนี้
+          </button>
+
+          {showDailyCheck && (
+            <DailyCheckModal
+              ordersByPaperType={todayOrders.byPaperType}
+              onClose={() => setShowDailyCheck(false)}
+            />
+          )}
           <button
             onClick={() => setShowReportModal(true)}
             className="bg-[#00AEC7] hover:bg-[#00AEC7] text-white px-3 py-1.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 transition-colors shadow-sm whitespace-nowrap"
