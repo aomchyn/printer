@@ -13,6 +13,7 @@ import { saveAs } from "file-saver";
 import {
   BarChart3,
   CalendarDays,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Download,
@@ -83,6 +84,7 @@ interface PaperReportRecord {
   created_at?: string | null;
   is_urgent?: boolean | null;
   urgent_due_at?: string | null;
+  completed_at?: string | null;
 }
 
 interface PaperReportEntry extends PaperReportRecord {
@@ -753,6 +755,60 @@ export default function PaperReportPage() {
         text: "ไม่สามารถลบรายการได้",
       });
     }
+  };
+
+  const completeUrgent = async (group: DashboardOrderGroup) => {
+    const ids = group.entries
+      .filter((e) => e.is_urgent && !e.completed_at)
+      .map((e) => e.id);
+    const confirm = await Swal.fire({
+      title: "ยืนยันว่างานด่วนเสร็จแล้ว?",
+      text: group.lotName,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "ยืนยัน",
+      cancelButtonText: "ปิด",
+    });
+    if (!confirm.isConfirmed) return;
+    const { error } = await supabase
+      .from("paper_reports")
+      .update({ completed_at: new Date().toISOString() })
+      .in("id", ids);
+    if (error) {
+      Swal.fire({
+        icon: "error",
+        title: "บันทึกไม่สำเร็จ",
+        text: error.message,
+      });
+      return;
+    }
+    fetchOrders();
+  };
+
+   const renderUrgentDone = (group: DashboardOrderGroup) => {
+    const urgent = group.entries.filter((e) => e.is_urgent);
+    if (urgent.length === 0) return null;
+    if (urgent.every((e) => e.completed_at)) {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#00B398]/30 bg-[#E6F8F4] px-2.5 py-1 text-[12px] font-bold text-[#008C78]">
+          <CheckCircle2 className="h-4 w-4" />
+          เสร็จแล้ว
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={(ev) => {
+          ev.stopPropagation();
+          void completeUrgent(group);
+        }}
+        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#008C78] px-3 py-1.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#007362] active:scale-95"
+      >
+        <CheckCircle2 className="h-4 w-4" />
+        กดเมื่องานเสร็จ
+      </button>
+    );
   };
 
   const openEditManualModal = (group: DashboardOrderGroup) => {
@@ -2072,6 +2128,7 @@ export default function PaperReportPage() {
                                                 )}
                                               </span>
                                             )}
+                                            {renderUrgentDone(order)}
                                           </div>
                                           <div className="text-[12px] text-[#8A9498] uppercase">
                                             {order.productName}
@@ -2222,6 +2279,7 @@ export default function PaperReportPage() {
                                               )}
                                             </span>
                                           )}
+                                          {renderUrgentDone(order)}
                                         </div>
                                         <div className="text-[12px] text-[#5F6B70] uppercase mt-0.5 leading-tight">
                                           {order.productName}
@@ -2810,6 +2868,7 @@ export default function PaperReportPage() {
                                               )}
                                             </span>
                                           )}
+                                          {renderUrgentDone(order)}
                                         </div>
                                         <div className="text-[11px] text-[#5F6B70] mt-0.5">
                                           {order.productName}
@@ -2904,6 +2963,7 @@ export default function PaperReportPage() {
                                           )}
                                         </span>
                                       )}
+                                      {renderUrgentDone(order)}
                                     </div>
                                     <div className="text-[12px] text-[#5F6B70] uppercase mt-0.5 leading-tight">
                                       {order.productName}
