@@ -23,9 +23,11 @@ import {
   FileQuestion,
   Layers,
   Maximize2,
+  PackageCheck,
   Printer,
   RefreshCw,
   Search,
+  Tags,
   Trash2,
   Undo,
   UserCircle,
@@ -118,6 +120,10 @@ export interface OrderInterface {
   qty_per_a3_used?: number | null;
   target_a3?: number | null;
   required_at: string | null;
+  is_received?: boolean;
+  received_by?: string | null;
+  received_by_user_id?: string | null;
+  received_at?: string | null;
 }
 
 type AudioContextWindow = Window &
@@ -308,6 +314,7 @@ export default function DashboardPage() {
   const [due, setDue] = useState({ date: "", hour: "", minute: "" });
 const [expandedOrder, setExpandedOrder] = useState<OrderInterface | null>(null);
 const [isRefreshing, setIsRefreshing] = useState(false);
+const [department, setDepartment] = useState("");
 
 const detailPrint = useMemo(
   () => (expandedOrder ? deriveOrderPrintingDisplay(expandedOrder) : null),
@@ -403,6 +410,7 @@ useEffect(() => {
         setRole(data.role);
         setUserName(data.name);
         setEmployeeId(data.employee_id || "");
+        setDepartment(data.department || "");
         loadOrders();
       } else {
         setRole("user");
@@ -650,6 +658,7 @@ useEffect(() => {
   }, [orders]);
 
   const isAdmin = role === "moderator" || role === "assistant_moderator";
+  const isQA = department.trim().toUpperCase().includes("QA");
   const copyPrintText = async (orderId: number, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -2094,6 +2103,162 @@ setDue({
     }
   };
 
+  const markReceived = async (order: OrderInterface) => {
+  if (!isQA) {
+    AppSwal.fire({
+      icon: "error",
+      title: "ไม่มีสิทธิ์",
+      text: "เฉพาะพนักงานแผนก QA เท่านั้นที่สามารถยืนยันการรับฉลากได้",
+      confirmButtonText: "รับทราบ",
+      confirmButtonColor: "#0057B8",
+    });
+    return;
+  }
+
+  const result = await AppSwal.fire({
+    title: "ยืนยันรับฉลากแล้ว?",
+    text: `คุณต้องการยืนยันว่าได้รับฉลากของ ${order.product_name} (ล็อต ${order.lot_number}) เรียบร้อยแล้วหรือไม่?`,
+    icon: "question",
+    showCancelButton: true,
+    confirmButtonColor: "#008C78",
+    cancelButtonColor: "#75787B",
+    confirmButtonText: "✓ ยืนยันรับฉลาก",
+    cancelButtonText: "ยกเลิก",
+  });
+
+  if (result.isConfirmed) {
+    try {
+      const receiverName = getCurrentUserIdentifier();
+      const now = new Date().toISOString();
+
+      const { error } = await supabase
+        .from("orders")
+        .update({
+          is_received: true,
+          received_by: receiverName,
+          received_by_user_id: currentUserId,
+          received_at: now,
+        })
+        .eq("id", order.id);
+
+      if (error) throw error;
+
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                is_received: true,
+                received_by: receiverName,
+                received_by_user_id: currentUserId,
+                received_at: now,
+              }
+            : o,
+        ),
+      );
+
+      AppSwal.fire({
+        icon: "success",
+        title: "บันทึกการรับฉลากสำเร็จ",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch {
+      AppSwal.fire({
+        icon: "error",
+        title: "บันทึกไม่สำเร็จ",
+        text: "กรุณาลองใหม่อีกครั้ง",
+      });
+    }
+  }
+};
+
+const unmarkReceived = async (order: OrderInterface) => {
+  if (!isQA) {
+    AppSwal.fire({
+      icon: "error",
+      title: "ไม่มีสิทธิ์",
+      text: "เฉพาะพนักงานแผนก QA เท่านั้น",
+      confirmButtonText: "รับทราบ",
+      confirmButtonColor: "#0057B8",
+    });
+    return;
+  }
+
+  if (
+    order.received_by_user_id &&
+    order.received_by_user_id !== currentUserId
+  ) {
+    AppSwal.fire({
+      icon: "error",
+      title: "ไม่มีสิทธิ์ยกเลิก",
+      html: `
+        <div class="text-sm text-gray-600 space-y-1 text-left">
+          <p>คำสั่งนี้ถูกยืนยันรับฉลากโดย <b>${order.received_by}</b> แล้ว</p>
+          <p class="mt-2 text-[#C8102E] font-medium">เฉพาะผู้ที่กดรับเท่านั้นที่สามารถยกเลิกได้</p>
+        </div>
+      `,
+      confirmButtonText: "รับทราบ",
+      confirmButtonColor: "#0057B8",
+    });
+    return;
+  }
+
+  const result = await AppSwal.fire({
+    title: "ยกเลิกการรับฉลาก?",
+    text: 'คุณต้องการยกเลิกสถานะ "รับฉลากแล้ว" ใช่หรือไม่?',
+    icon: "warning",
+    showCancelButton: true,
+    confirmButtonColor: "#C8102E",
+    cancelButtonColor: "#75787B",
+    confirmButtonText: "ใช่, ยกเลิก",
+    cancelButtonText: "ปิด",
+  });
+
+  if (result.isConfirmed) {
+    try {
+      const { error } = await supabase
+        .from("orders")
+        .update({
+          is_received: false,
+          received_by: null,
+          received_by_user_id: null,
+          received_at: null,
+        })
+        .eq("id", order.id);
+
+      if (error) throw error;
+
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                is_received: false,
+                received_by: null,
+                received_by_user_id: null,
+                received_at: null,
+              }
+            : o,
+        ),
+      );
+
+      AppSwal.fire({
+        icon: "success",
+        title: "ยกเลิกการรับฉลากสำเร็จ",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch {
+      AppSwal.fire({
+        icon: "error",
+        title: "ยกเลิกไม่สำเร็จ",
+        text: "กรุณาลองใหม่อีกครั้ง",
+      });
+    }
+  }
+};
+
   const handleCancelOrder = async (order: OrderInterface) => {
     // ✅ ตรวจสอบสิทธิ์การยกเลิก
     if (!isAdmin && order.created_by_user_id !== currentUserId) {
@@ -2907,6 +3072,42 @@ setDue({
                         )}
                       </>
                     )}
+
+ {isQA && !order.is_cancelled && order.is_verified && (
+  !order.is_received ? (
+    <button
+      type="button"
+      onClick={() => markReceived(order)}
+      className="group/btn relative inline-flex h-8 items-center gap-1.5 overflow-hidden rounded-xl bg-gradient-to-r from-[#00B398] to-[#008C78] px-3 text-[11px] font-bold tracking-wide text-white shadow-sm shadow-[#00B398]/25 ring-1 ring-inset ring-white/20 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-[#00B398]/35 active:translate-y-0 active:scale-[0.97] focus:outline-none focus:ring-2 focus:ring-[#00B398]/40 focus:ring-offset-1"
+      title="ยืนยันรับฉลากแล้ว (QA)"
+    >
+      {/* Subtle sheen animation on hover */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-700 group-hover/btn:translate-x-full"
+      />
+      <PackageCheck className="relative h-3.5 w-3.5 transition-transform duration-200 group-hover/btn:scale-110" />
+      <span className="relative whitespace-nowrap">รับฉลากแล้ว</span>
+    </button>
+  ) : (
+    <div className="inline-flex h-8 items-center overflow-hidden rounded-xl border border-[#00B398]/30 bg-[#E6F8F4] pl-2.5 pr-1 shadow-xs">
+      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#006B5C]">
+        <CheckCircle2 className="h-3.5 w-3.5 text-[#00B398]" />
+        <span className="whitespace-nowrap">รับแล้ว</span>
+      </span>
+      <span className="mx-1.5 h-3.5 w-px bg-[#00B398]/20" aria-hidden="true" />
+      <button
+        type="button"
+        onClick={() => unmarkReceived(order)}
+        className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[#5F6B70] transition-colors duration-200 hover:bg-[#FCEAEC] hover:text-[#C8102E] active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#C8102E]/30"
+        title="ยกเลิกสถานะรับฉลาก"
+        aria-label="ยกเลิกสถานะรับฉลาก"
+      >
+        <Undo className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  )
+)}
                     {!order.is_cancelled &&
                       !order.is_verified &&
                       (isAdmin ||
@@ -3284,6 +3485,16 @@ setDue({
                         วันที่และเวลาตรวจสอบ:{" "}
                         {formatThaiDateTimeFromISO(order.verified_at)}
                       </span>
+                      {order.is_received && (
+  <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-white/60 text-[#003B32] px-2.5 py-0.5 rounded-full border border-[#003B32]/15 mt-1">
+    <PackageCheck className="w-3.5 h-3.5" />
+    รับฉลากแล้วโดย:{" "}
+    {order.received_by && order.received_by.includes("(")
+      ? order.received_by.substring(0, order.received_by.indexOf("(")).trim()
+      : order.received_by || "-"}{" "}
+    ({formatThaiDateTimeFromISO(order.received_at)})
+  </span>
+)}
                     </div>
                   ) : order.is_no_file ? (
                     <span className="flex items-center justify-center gap-2 text-sm">

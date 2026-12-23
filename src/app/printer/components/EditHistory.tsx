@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import {
   isVisibleHistoryEntry,
   type HistoryEntry,
 } from "@/lib/orderEditHistory";
+import { supabase } from "@/lib/supabase";
 import { UserCircle } from "lucide-react"; // อย่าลืม import
+import { useEffect, useState } from "react";
 
 interface Props {
   orderId: number;
@@ -36,7 +36,13 @@ export default function EditHistory({ orderId, updatedAt, auditKey }: Props) {
           console.error("โหลดประวัติไม่สำเร็จ:", error);
           setHistory([]);
         } else {
-          setHistory((data || []).filter(isVisibleHistoryEntry));
+          setHistory(
+            (data || []).filter(
+              (entry) =>
+                isVisibleHistoryEntry(entry) &&
+                entry.summary?.trim() !== "แก้ไขคำสั่งพิมพ์",
+            ),
+          );
         }
         setLoading(false);
       }
