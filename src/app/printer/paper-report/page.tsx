@@ -30,6 +30,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
 import DigitBox from "../components/DigitBox";
 import { PAPER_TYPES } from "../constants/paperTypes";
+import { WASTE_A3_REASONS, isWasteReasonKpi } from "../constants/wasteReasons";
 import DailyCheckModal from "./DailyCheckModal";
 import PaperReportSkeleton from "./skeleton-loading-paper-report";
 import SpecialMonthlySummary from "./SpecialMonthlySummary";
@@ -86,6 +87,8 @@ interface PaperReportRecord {
   is_urgent?: boolean | null;
   urgent_due_at?: string | null;
   completed_at?: string | null;
+  waste_a3_reason?: string | null;
+  waste_a3_is_kpi?: boolean | null;
 }
 
 interface PaperReportEntry extends PaperReportRecord {
@@ -166,6 +169,7 @@ export default function PaperReportPage() {
   const [mdWasteA3, setMdWasteA3] = useState("");
   const [mdRemarks, setMdRemarks] = useState("");
   const [mdWasteQtyRemark, setMdWasteQtyRemark] = useState("");
+  const [mdWasteA3Reason, setMdWasteA3Reason] = useState("");
   const [mdWasteA3Remark, setMdWasteA3Remark] = useState("");
   const [mdLot, setMdLot] = useState("");
   const [mdDept, setMdDept] = useState("");
@@ -173,6 +177,7 @@ export default function PaperReportPage() {
   const [mdUrgentDate, setMdUrgentDate] = useState("");
   const [mdUrgentHour, setMdUrgentHour] = useState("");
   const [mdUrgentMinute, setMdUrgentMinute] = useState("");
+  const [showWasteReasonDropdown, setShowWasteReasonDropdown] = useState(false);
 
   const mdUrgentDueAt =
     mdUrgentDate && mdUrgentHour && mdUrgentMinute
@@ -709,6 +714,7 @@ export default function PaperReportPage() {
     setMdWasteA3("");
     setMdRemarks("");
     setMdWasteQtyRemark("");
+    setMdWasteA3Reason("");
     setMdWasteA3Remark("");
     setMdLot("");
     setMdDept("");
@@ -716,6 +722,7 @@ export default function PaperReportPage() {
     setMdUrgentDate("");
     setMdUrgentHour("");
     setMdUrgentMinute("");
+    setShowWasteReasonDropdown(false);
   };
 
   const handleDeleteOrderGroup = async (group: DashboardOrderGroup) => {
@@ -851,6 +858,7 @@ export default function PaperReportPage() {
     setMdWasteA3(manualEntry.waste_a3 ? String(manualEntry.waste_a3) : "");
     setMdWasteQty(manualEntry.waste_qty ? String(manualEntry.waste_qty) : "");
     setMdWasteA3Remark(manualEntry.waste_a3_remark || "");
+    setMdWasteA3Reason(manualEntry.waste_a3_reason || "");
     setMdWasteQtyRemark(manualEntry.waste_qty_remark || "");
     setMdRemarks(manualEntry.remark || "");
     setMdLot(manualEntry.lot_number || "");
@@ -888,6 +896,7 @@ export default function PaperReportPage() {
       wasteA3: manualEntry.waste_a3 ? String(manualEntry.waste_a3) : "",
       wasteQty: manualEntry.waste_qty ? String(manualEntry.waste_qty) : "",
       wasteA3Remark: manualEntry.waste_a3_remark || "",
+      wasteA3Reason: manualEntry.waste_a3_reason || "",
       wasteQtyRemark: manualEntry.waste_qty_remark || "",
       remark: manualEntry.remark || "",
       lot: manualEntry.lot_number || "",
@@ -961,15 +970,27 @@ export default function PaperReportPage() {
         );
         return;
       }
-      if ((Number(mdWasteA3) || 0) > 0 && !mdWasteA3Remark.trim()) {
-        Swal.fire(
-          "ข้อมูลไม่ครบ",
-          "มีกระดาษเสีย กรุณาระบุหมายเหตุกระดาษเสีย",
-          "warning",
-        );
-        return;
-      }
+      const isOtherReason =
+        mdWasteA3Reason === "other_non_kpi" || mdWasteA3Reason === "other_kpi";
 
+      if ((Number(mdWasteA3) || 0) > 0) {
+        if (!mdWasteA3Reason) {
+          Swal.fire(
+            "ข้อมูลไม่ครบ",
+            "มีกระดาษเสีย กรุณาเลือกสาเหตุกระดาษเสีย",
+            "warning",
+          );
+          return;
+        }
+        if (isOtherReason && !mdWasteA3Remark.trim()) {
+          Swal.fire(
+            "ข้อมูลไม่ครบ",
+            "เลือกสาเหตุ 'อื่นๆ' กรุณาระบุหมายเหตุเพิ่มเติม",
+            "warning",
+          );
+          return;
+        }
+      }
       // Check for no changes when editing
       if (editReportId) {
         const orig = editOriginalValues.current;
@@ -982,6 +1003,7 @@ export default function PaperReportPage() {
           (mdWasteA3 || "") === (orig.wasteA3 || "") &&
           (mdWasteQty || "") === (orig.wasteQty || "") &&
           mdWasteA3Remark === orig.wasteA3Remark &&
+          mdWasteA3Reason === (orig.wasteA3Reason || "") &&
           mdWasteQtyRemark === orig.wasteQtyRemark &&
           mdRemarks === orig.remark &&
           mdLot === orig.lot &&
@@ -1121,6 +1143,12 @@ export default function PaperReportPage() {
             waste_qty: Number(mdWasteQty) || 0,
             waste_a3_remark: mdWasteA3Remark || null,
             waste_qty_remark: mdWasteQtyRemark || null,
+            waste_a3_reason:
+              (Number(mdWasteA3) || 0) > 0 ? mdWasteA3Reason : null,
+            waste_a3_is_kpi:
+              (Number(mdWasteA3) || 0) > 0
+                ? isWasteReasonKpi(mdWasteA3Reason)
+                : false,
             remark: mdRemarks || null,
             is_urgent: mdIsUrgent,
             urgent_due_at:
@@ -1145,6 +1173,12 @@ export default function PaperReportPage() {
             waste_a3: Number(mdWasteA3) || 0,
             waste_qty: Number(mdWasteQty) || 0,
             waste_a3_remark: mdWasteA3Remark || null,
+            waste_a3_reason:
+              (Number(mdWasteA3) || 0) > 0 ? mdWasteA3Reason : null,
+            waste_a3_is_kpi:
+              (Number(mdWasteA3) || 0) > 0
+                ? isWasteReasonKpi(mdWasteA3Reason)
+                : false,
             waste_qty_remark: mdWasteQtyRemark || null,
             remark: mdRemarks || null,
             is_urgent: mdIsUrgent,
@@ -3508,34 +3542,131 @@ export default function PaperReportPage() {
                   </div>
                 )}
                 {(Number(mdWasteA3) || 0) > 0 && (
-                  <div>
-                    <label
-                      className={`block text-[13px] font-bold uppercase tracking-wider mb-1.5 ${!mdWasteA3Remark.trim() ? "text-[#C8102E]" : "text-[#5F6B70]"}`}
-                    >
-                      หมายเหตุกระดาษเสีย{" "}
-                      {!mdWasteA3Remark.trim() && (
+                  <div className="space-y-3">
+                    <div>
+                      <label
+                        className={`block text-[13px] font-bold uppercase tracking-wider mb-1.5 ${
+                          !mdWasteA3Reason ? "text-[#C8102E]" : "text-[#5F6B70]"
+                        }`}
+                      >
+                        สาเหตุกระดาษเสีย A3{" "}
                         <span className="normal-case">*</span>
-                      )}
-                    </label>
-                    <input
-                      type="text"
-                      value={mdWasteA3Remark}
-                      onChange={(e) => setMdWasteA3Remark(e.target.value)}
-                      className={`w-full px-3 py-2.5 rounded-lg text-[13px] text-[#101820] font-medium focus:outline-none transition-colors ${
-                        !mdWasteA3Remark.trim()
-                          ? "bg-[#FCEAEC] border-2 border-[#C8102E]/30 focus:border-[#C8102E] focus:ring-2 focus:ring-red-500/20"
-                          : "bg-white border border-[#D9E1E2] focus:bg-white focus:border-[#0057B8] focus:ring-2 focus:ring-blue-500/10"
-                      }`}
-                      placeholder="เช่น กระดาษยับตอนป้อนเครื่อง"
-                    />
-                    {!mdWasteA3Remark.trim() && (
-                      <p className="mt-1 text-[11px] text-[#C8102E] font-medium">
-                        มีกระดาษเสีย — กรุณาระบุหมายเหตุ
-                      </p>
-                    )}
+                      </label>
+
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowWasteReasonDropdown((prev) => !prev)
+                          }
+                          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-medium text-left transition-colors ${
+                            !mdWasteA3Reason
+                              ? "bg-[#FCEAEC] border-2 border-[#C8102E]/30 text-[#9B0B23]"
+                              : "bg-white border border-[#D9E1E2] text-[#101820]"
+                          }`}
+                        >
+                          <span className="truncate">
+                            {mdWasteA3Reason
+                              ? WASTE_A3_REASONS.find(
+                                  (r) => r.value === mdWasteA3Reason,
+                                )?.label
+                              : "-- เลือกสาเหตุ --"}
+                          </span>
+                          <ChevronDown className="w-4 h-4 shrink-0 text-[#5F6B70]" />
+                        </button>
+
+                        {showWasteReasonDropdown && (
+                          <div className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-xl border border-[#D9E1E2] bg-white p-2 shadow-xl space-y-2">
+                            <div>
+                              <div className="mb-1 rounded-md bg-[#E6F8F4] px-2.5 py-1 text-[11px] font-bold text-[#008C78]">
+                                ไม่นับ KPI (เครื่องจักร / ปัจจัยภายนอก)
+                              </div>
+                              {WASTE_A3_REASONS.filter((r) => !r.isKpi).map(
+                                (r) => (
+                                  <button
+                                    key={r.value}
+                                    type="button"
+                                    onClick={() => {
+                                      setMdWasteA3Reason(r.value);
+                                      setShowWasteReasonDropdown(false);
+                                    }}
+                                    className={`w-full rounded-lg px-3 py-2 text-left text-[13px] transition-colors ${
+                                      mdWasteA3Reason === r.value
+                                        ? "bg-[#008C78] text-white font-bold"
+                                        : "text-[#101820] hover:bg-[#E6F8F4]"
+                                    }`}
+                                  >
+                                    {r.label}
+                                  </button>
+                                ),
+                              )}
+                            </div>
+
+                            <div>
+                              <div className="mb-1 rounded-md bg-[#FCEAEC] px-2.5 py-1 text-[11px] font-bold text-[#C8102E]">
+                                นับ KPI (ความผิดพลาดจากผู้ใช้)
+                              </div>
+                              {WASTE_A3_REASONS.filter((r) => r.isKpi).map(
+                                (r) => (
+                                  <button
+                                    key={r.value}
+                                    type="button"
+                                    onClick={() => {
+                                      setMdWasteA3Reason(r.value);
+                                      setShowWasteReasonDropdown(false);
+                                    }}
+                                    className={`w-full rounded-lg px-3 py-2 text-left text-[13px] transition-colors ${
+                                      mdWasteA3Reason === r.value
+                                        ? "bg-[#C8102E] text-white font-bold"
+                                        : "text-[#101820] hover:bg-[#FCEAEC]"
+                                    }`}
+                                  >
+                                    {r.label}
+                                  </button>
+                                ),
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        className={`block text-[13px] font-bold uppercase tracking-wider mb-1.5 ${
+                          (mdWasteA3Reason === "other_non_kpi" ||
+                            mdWasteA3Reason === "other_kpi") &&
+                          !mdWasteA3Remark.trim()
+                            ? "text-[#C8102E]"
+                            : "text-[#5F6B70]"
+                        }`}
+                      >
+                        หมายเหตุกระดาษเสีย{" "}
+                        {mdWasteA3Reason === "other_non_kpi" ||
+                        mdWasteA3Reason === "other_kpi" ? (
+                          <span className="normal-case">*</span>
+                        ) : (
+                          <span className="text-[#8A9498] font-normal normal-case">
+                            (ถ้ามี)
+                          </span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        value={mdWasteA3Remark}
+                        onChange={(e) => setMdWasteA3Remark(e.target.value)}
+                        className={`w-full px-3 py-2.5 rounded-lg text-[13px] text-[#101820] font-medium focus:outline-none transition-colors ${
+                          (mdWasteA3Reason === "other_non_kpi" ||
+                            mdWasteA3Reason === "other_kpi") &&
+                          !mdWasteA3Remark.trim()
+                            ? "bg-[#FCEAEC] border-2 border-[#C8102E]/30 focus:border-[#C8102E]"
+                            : "bg-white border border-[#D9E1E2] focus:border-[#0057B8]"
+                        }`}
+                        placeholder="ระบุรายละเอียดเพิ่มเติม..."
+                      />
+                    </div>
                   </div>
                 )}
-
                 {(manualDeductCalc.totalA3 > 0 ||
                   manualDeductCalc.target > 0 ||
                   Number(mdQty) > 0) && (
