@@ -22,7 +22,9 @@ import {
   Edit2,
   FileQuestion,
   Layers,
+  Maximize2,
   Printer,
+  RefreshCw,
   Search,
   Trash2,
   Undo,
@@ -36,6 +38,7 @@ import DigitBox from "../components/DigitBox";
 import EditHistory from "../components/EditHistory";
 import Modal from "../components/Modal";
 import { DashboardSkeleton } from "./loading-skeleton";
+import OrderDetailModal from "./OrderDetailModal";
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
   cancelButtonColor: "#75787B",
@@ -303,6 +306,17 @@ export default function DashboardPage() {
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [isPendingFilePanelOpen, setIsPendingFilePanelOpen] = useState(false);
   const [due, setDue] = useState({ date: "", hour: "", minute: "" });
+const [expandedOrder, setExpandedOrder] = useState<OrderInterface | null>(null);
+const [isRefreshing, setIsRefreshing] = useState(false);
+
+const detailPrint = useMemo(
+  () => (expandedOrder ? deriveOrderPrintingDisplay(expandedOrder) : null),
+  [expandedOrder],
+);
+const expandedOrderRef = useRef(expandedOrder);
+useEffect(() => {
+  expandedOrderRef.current = expandedOrder;
+}, [expandedOrder]);
 
   const dueIso =
   editingOrder?.is_urgent && due.date && due.hour && due.minute
@@ -402,35 +416,35 @@ export default function DashboardPage() {
 
   const [auditKey] = useState(0);
 
-  const loadOrders = async () => {
-    try {
-      setIsLoading(true);
-      let allOrders: OrderInterface[] = [];
-      let from = 0;
-      const pageSize = 1000;
-      let hasMore = true;
+ const loadOrders = async (silent = false) => {
+  try {
+    if (!silent) setIsLoading(true);
+    else setIsRefreshing(true);
+    let allOrders: OrderInterface[] = [];
+    let from = 0;
+    const pageSize = 1000;
+    let hasMore = true;
 
-      while (hasMore) {
-        const { data, error } = await supabase
-          .from("orders")
-          .select("*")
-          .eq("is_deleted", false)
-          .order("created_at", { ascending: false })
-          .range(from, from + pageSize - 1);
+    while (hasMore) {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("*")
+        .eq("is_deleted", false)
+        .order("created_at", { ascending: false })
+        .range(from, from + pageSize - 1);
 
-        if (error) throw error;
-        if (data && data.length > 0) {
-          allOrders = [...allOrders, ...(data as OrderInterface[])];
-          from += pageSize;
-          hasMore = data.length === pageSize;
-        } else {
-          hasMore = false;
-        }
+      if (error) throw error;
+      if (data && data.length > 0) {
+        allOrders = [...allOrders, ...(data as OrderInterface[])];
+        from += pageSize;
+        hasMore = data.length === pageSize;
+      } else {
+        hasMore = false;
       }
-      setOrders(allOrders);
-      setIsLoading(false);
-    } catch {
-      setIsLoading(false);
+    }
+    setOrders(allOrders);
+  } catch {
+    if (!silent) {
       AppSwal.fire({
         icon: "error",
         title: "โหลดข้อมูลไม่สำเร็จ",
@@ -439,7 +453,11 @@ export default function DashboardPage() {
         confirmButtonColor: "#0057B8",
       });
     }
-  };
+  } finally {
+    if (!silent) setIsLoading(false);
+    else setIsRefreshing(false);
+  }
+};
   const fetchProductMeta = useCallback(async () => {
     let allData: {
       id: string;
@@ -552,7 +570,7 @@ export default function DashboardPage() {
                 background: "#EAF3FC",
                 color: "#0057B8",
               });
-              loadOrders();
+              loadOrders(true);
             }
           } else if (payload.eventType === "UPDATE" && payload.new) {
             const newData = payload.new as Record<string, unknown>;
@@ -2475,7 +2493,7 @@ setDue({
   useEffect(() => {
     // รีเฟรชทุก 4 นาที
     const refreshInterval = setInterval(() => {
-      loadOrders();
+      loadOrders(Boolean(expandedOrderRef.current));
       setLastRefreshed(new Date());
       setCountdown(240);
     }, 240_000);
@@ -2578,18 +2596,20 @@ setDue({
                     {String(countdown % 60).padStart(2, "0")}
                   </span>
                   {/* ปุ่ม refresh ทันที */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadOrders();
-                      setLastRefreshed(new Date());
-                      setCountdown(240);
-                    }}
-                    className="text-[10px] font-bold text-white/70 hover:text-white bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg border border-white/10 transition-all duration-200"
-                    title="รีเฟรชทันที"
-                  >
-                    ↻ รีเฟรชเลย
-                  </button>
+                 <button
+  type="button"
+  disabled={isRefreshing}
+  onClick={async () => {
+    await loadOrders(false);
+    setLastRefreshed(new Date());
+    setCountdown(240);
+  }}
+  className="inline-flex items-center gap-1 text-[10px] font-bold text-white/70 hover:text-white bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg border border-white/10 transition-all duration-200 disabled:opacity-50"
+  title="รีเฟรชทันที"
+>
+  <RefreshCw className={`h-3 w-3 ${isRefreshing ? "animate-spin" : ""}`} />
+  {isRefreshing ? "กำลังรีเฟรช..." : "รีเฟรชเลย"}
+</button>
                 </div>
               </div>
             </div>
@@ -2944,6 +2964,15 @@ setDue({
                           <X className="w-4 h-4" />
                         </button>
                       )}
+                      <button
+  type="button"
+  onClick={() => setExpandedOrder(order)}
+  className="w-8 h-8 rounded-lg text-[#00263A] hover:bg-white flex items-center justify-center"
+  title="ดูรายละเอียด"
+  aria-label="ดูรายละเอียด"
+>
+  <Maximize2 className="w-4 h-4" />
+</button>
                     {isAdmin && order.is_cancelled && (
                       <button
                         type="button"
@@ -2966,7 +2995,6 @@ setDue({
                     )}
                   </div>
                 </div>
-
               <div className="p-5 flex-1 space-y-4">
  {order.is_urgent && order.required_at && (() => {
   const status = urgentLabel(order.required_at);
@@ -3669,6 +3697,8 @@ setDue({
         </div>
       )}
 
+      
+
       {isAdmin && stockDetailOrder && (
         <Modal
           id="stock-detail-modal"
@@ -4031,6 +4061,7 @@ setDue({
         </Modal>
       )}
 
+{expandedOrder && (<OrderDetailModal order={expandedOrder} printText={detailPrint?.state === "ready" ? detailPrint.text : null} formatDescription={detailPrint && "formatDescription" in detailPrint ? detailPrint.formatDescription : null} printState={detailPrint?.state} isAdmin={isAdmin} onClose={() => setExpandedOrder(null)} />)}
       {showScrollTop && (
         <button
           type="button"
