@@ -3,12 +3,37 @@
 import { supabase } from "@/lib/supabase";
 import { useEffect, useState } from "react";
 import {
-  Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart,
-  ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  LabelList,
+  Legend,
+  Pie,
+  PieChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
 
 const TARGET = 95; // ผ่านเมื่อได้ตั้งแต่ค่านี้ (หลุดได้ไม่เกิน 5%)
 const BOX = "bg-white border border-[#D9E1E2] rounded-2xl p-6";
+const SHORT_MONTHS = [
+  "ม.ค.",
+  "ก.พ.",
+  "มี.ค.",
+  "เม.ย.",
+  "พ.ค.",
+  "มิ.ย.",
+  "ก.ค.",
+  "ส.ค.",
+  "ก.ย.",
+  "ต.ค.",
+  "พ.ย.",
+  "ธ.ค.",
+];
 
 const isMissed = (j: Job) =>
   j.completed_at
@@ -21,7 +46,14 @@ function summarize(list: Job[]) {
   const late = missed.filter((j) => j.completed_at).length;
   const counted = onTime + missed.length;
   const pct = counted ? (onTime / counted) * 100 : null;
-  return { onTime, missed, late, overdue: missed.length - late, pct, waiting: list.length - counted };
+  return {
+    onTime,
+    missed,
+    late,
+    overdue: missed.length - late,
+    pct,
+    waiting: list.length - counted,
+  };
 }
 
 interface Job {
@@ -41,7 +73,13 @@ const fmt = (iso: string) =>
     timeZone: "Asia/Bangkok",
   });
 
-export default function UrgentKpiCard({ year, month }: { year: number; month: number }) {
+export default function UrgentKpiCard({
+  year,
+  month,
+}: {
+  year: number;
+  month: number;
+}) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [error, setError] = useState(false);
   const [names, setNames] = useState<Record<string, string>>({});
@@ -68,7 +106,9 @@ export default function UrgentKpiCard({ year, month }: { year: number; month: nu
           .select("id, name")
           .in("id", ids);
         if (!active) return;
-        setNames(Object.fromEntries((products ?? []).map((p) => [p.id, p.name])));
+        setNames(
+          Object.fromEntries((products ?? []).map((p) => [p.id, p.name])),
+        );
       });
     return () => {
       active = false;
@@ -78,23 +118,37 @@ export default function UrgentKpiCard({ year, month }: { year: number; month: nu
   const inMonth = (j: Job, m: number) => new Date(j.due_at).getMonth() === m;
   const current = summarize(jobs.filter((j) => inMonth(j, month)));
   const { missed, pct } = current;
-  const trend = Array.from({ length: 12 }, (_, m) => {
+
+  const monthlyTrend = SHORT_MONTHS.map((label, m) => {
     const r = summarize(jobs.filter((j) => inMonth(j, m)));
+    const hasData = r.pct !== null;
+    const pctVal = hasData ? Math.floor(r.pct! * 10) / 10 : 0;
     return {
-      name: new Date(year, m, 1).toLocaleDateString("th-TH", { month: "short" }),
-      ในเป้า: r.onTime,
-      หลุดเป้า: r.missed.length,
-      "% ทันกำหนด": r.pct === null ? null : Math.floor(r.pct * 10) / 10,
+      monthIndex: m,
+      label,
+      onTime: r.onTime,
+      missedCount: r.missed.length,
+      totalCounted: r.onTime + r.missed.length,
+      hasData,
+      pct: pctVal,
+      passed: hasData && pctVal >= TARGET,
     };
   });
+
   const dept = (j: Job) => j.department?.trim() || "ไม่ระบุหน่วยงาน";
   const departments = [...new Set(jobs.map(dept))]
     .map((name) => {
       const all = jobs.filter((j) => dept(j) === name);
       const inSelected = all.filter((j) => inMonth(j, month));
-      return { name, yearTotal: all.length, total: inSelected.length, ...summarize(inSelected) };
+      return {
+        name,
+        yearTotal: all.length,
+        total: inSelected.length,
+        ...summarize(inSelected),
+      };
     })
     .sort((a, b) => b.total - a.total || b.yearTotal - a.yearTotal);
+
   const pie = [
     { name: "ในเป้า", value: current.onTime, color: "#0057B8" },
     { name: "เสร็จช้า", value: current.late, color: "#FF6A13" },
@@ -102,66 +156,220 @@ export default function UrgentKpiCard({ year, month }: { year: number; month: nu
   ].filter((p) => p.value > 0);
 
   const cards = [
-    ["KPI (เป้า ≥95%)", pct === null ? "-" : `${(Math.floor(pct * 10) / 10).toFixed(1)}% ${pct >= TARGET ? "✅" : "❌"}`],
+    [
+      "KPI (เป้า ≥95%)",
+      pct === null
+        ? "-"
+        : `${(Math.floor(pct * 10) / 10).toFixed(1)}% ${pct >= TARGET ? "✅" : "❌"}`,
+    ],
     ["ในเป้า", current.onTime],
     ["เสร็จช้า", current.late],
     ["ค้างเลยกำหนด", current.overdue],
     ["ยังไม่ถึงกำหนด", current.waiting],
-    ["หลุดแล้ว / หลุดได้", `${missed.length} / ${Math.floor(((current.onTime + missed.length) * (100 - TARGET)) / 100)}`],
+    [
+      "หลุดแล้ว / หลุดได้",
+      `${missed.length} / ${Math.floor(((current.onTime + missed.length) * (100 - TARGET)) / 100)}`,
+    ],
   ];
 
   return (
     <section className="bg-white border border-[#D9E1E2] rounded-2xl p-6 mb-6">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <h2 className="text-base font-black text-[#00263A]">🚨 KPI งานด่วน (ตามเดือนกำหนดเสร็จ)</h2>
+        <h2 className="text-base font-black text-[#00263A]">
+          🚨 KPI งานด่วน (ตามเดือนกำหนดเสร็จ)
+        </h2>
       </div>
       {error ? (
         <p className="text-sm text-[#C8102E]">โหลด KPI งานด่วนไม่สำเร็จ</p>
       ) : (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             {cards.map(([label, value]) => (
               <div key={label} className="rounded-xl bg-[#F0F3F4] p-3">
                 <div className="text-xs text-[#5F6B70]">{label}</div>
-                <div className="text-2xl font-black text-[#00263A]">{value}</div>
+                <div className="text-2xl font-black text-[#00263A]">
+                  {value}
+                </div>
               </div>
             ))}
           </div>
+
+          {/* ── กราฟ 12 เดือน (% ทันกำหนด แบบเดียวกับ PaperWasteKpiCard) ── */}
+          <div className="mt-6 pt-5 border-t border-[#D9E1E2]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold text-[#00263A]">
+                % ทันกำหนด รายเดือน ปี {year + 543}
+              </h3>
+              <div className="flex items-center gap-3 text-xs text-[#5F6B70]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#008C78]" />
+                  ผ่านเป้า (&ge;{TARGET}%)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#C8102E]" />
+                  หลุดเป้า (&lt;{TARGET}%)
+                </span>
+              </div>
+            </div>
+
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart
+                data={monthlyTrend}
+                margin={{ top: 24, right: 16, left: -8, bottom: 0 }}
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="#D9E1E2"
+                />
+                <XAxis
+                  dataKey="label"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "#5F6B70", fontSize: 12 }}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "#5F6B70", fontSize: 12 }}
+                  tickFormatter={(v) => `${v}%`}
+                />
+                <Tooltip
+                  cursor={{ fill: "#F5F7F8" }}
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null;
+                    const d = payload[0]
+                      .payload as (typeof monthlyTrend)[number];
+                    if (!d.hasData) {
+                      return (
+                        <div className="rounded-lg border border-[#D9E1E2] bg-white px-3 py-2 text-xs shadow-md">
+                          <div className="font-bold text-[#00263A]">
+                            {d.label} {year + 543}
+                          </div>
+                          <div className="text-[#8A9498]">ไม่มีข้อมูล</div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="rounded-lg border border-[#D9E1E2] bg-white px-3 py-2 text-xs shadow-md space-y-1">
+                        <div className="font-bold text-[#00263A]">
+                          {d.label} {year + 543}
+                        </div>
+                        <div
+                          className={`font-bold ${d.passed ? "text-[#008C78]" : "text-[#C8102E]"}`}
+                        >
+                          {d.pct.toFixed(1)}% (
+                          {d.passed ? "ผ่านเป้า ✅" : "หลุดเป้า ❌"})
+                        </div>
+                        <div className="text-[#5F6B70]">
+                          ในเป้า: {d.onTime} | หลุดเป้า: {d.missedCount} (รวม{" "}
+                          {d.totalCounted} งาน)
+                        </div>
+                      </div>
+                    );
+                  }}
+                />
+                <ReferenceLine
+                  y={TARGET}
+                  stroke="#C8102E"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.5}
+                  label={{
+                    value: `เป้า ${TARGET}%`,
+                    position: "insideTopRight",
+                    fill: "#C8102E",
+                    fontSize: 11,
+                    fontWeight: 700,
+                  }}
+                />
+                <Bar dataKey="pct" radius={[6, 6, 0, 0]} maxBarSize={36}>
+                  {monthlyTrend.map((entry) => (
+                    <Cell
+                      key={entry.label}
+                      fill={
+                        !entry.hasData
+                          ? "#D9E1E2"
+                          : entry.passed
+                            ? "#008C78"
+                            : "#C8102E"
+                      }
+                      stroke={entry.monthIndex === month ? "#0057B8" : "none"}
+                      strokeWidth={entry.monthIndex === month ? 2 : 0}
+                    />
+                  ))}
+                  <LabelList
+                    dataKey="pct"
+                    position="top"
+                    formatter={(v: unknown) => {
+                      const num = Number(v);
+                      return num > 0 ? `${num.toFixed(1)}%` : "";
+                    }}
+                    style={{ fill: "#5F6B70", fontSize: 11, fontWeight: 700 }}
+                  />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
             <div className={BOX}>
-              <h3 className="text-sm font-black text-[#00263A] mb-4">ในเป้า / หลุดเป้า ม.ค.–ธ.ค. {year + 543}</h3>
+              <h3 className="text-sm font-black text-[#00263A] mb-4">
+                จำนวนงาน ในเป้า / หลุดเป้า ม.ค.–ธ.ค. {year + 543}
+              </h3>
               <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={trend}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#D9E1E2" />
-                  <XAxis dataKey="name" interval={0} fontSize={11} axisLine={false} tickLine={false} />
-                  <YAxis allowDecimals={false} axisLine={false} tickLine={false} />
+                <BarChart data={monthlyTrend}>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke="#D9E1E2"
+                  />
+                  <XAxis
+                    dataKey="label"
+                    interval={0}
+                    fontSize={11}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                  />
                   <Tooltip />
                   <Legend iconType="circle" />
-                  <Bar dataKey="ในเป้า" fill="#0057B8" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="หลุดเป้า" fill="#C8102E" radius={[4, 4, 0, 0]} />
+                  <Bar
+                    dataKey="onTime"
+                    name="ในเป้า"
+                    fill="#0057B8"
+                    radius={[4, 4, 0, 0]}
+                  />
+                  <Bar
+                    dataKey="missedCount"
+                    name="หลุดเป้า"
+                    fill="#C8102E"
+                    radius={[4, 4, 0, 0]}
+                  />
                 </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className={BOX}>
-              <h3 className="text-sm font-black text-[#00263A] mb-4">% ทันกำหนด เทียบเป้า</h3>
-              <ResponsiveContainer width="100%" height={260}>
-                <ComposedChart data={trend}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#D9E1E2" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} />
-                  <YAxis domain={[0, 100]} axisLine={false} tickLine={false} />
-                  <Tooltip />
-                  <ReferenceLine y={TARGET} stroke="#5F6B70" strokeDasharray="6 4" label={{ value: "เป้า 95%", position: "insideBottomLeft" }} />
-                  <Line dataKey="% ทันกำหนด" stroke="#00B398" strokeWidth={2} />
-                </ComposedChart>
               </ResponsiveContainer>
             </div>
             {pie.length > 0 && (
               <div className={BOX}>
-                <h3 className="text-sm font-black text-[#00263A] mb-4">สัดส่วนสถานะ เดือนที่เลือก</h3>
+                <h3 className="text-sm font-black text-[#00263A] mb-4">
+                  สัดส่วนสถานะ เดือนที่เลือก
+                </h3>
                 <ResponsiveContainer width="100%" height={260}>
                   <PieChart>
-                    <Pie data={pie} dataKey="value" nameKey="name" innerRadius={60} outerRadius={90}>
-                      {pie.map((p) => <Cell key={p.name} fill={p.color} />)}
+                    <Pie
+                      data={pie}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={60}
+                      outerRadius={90}
+                    >
+                      {pie.map((p) => (
+                        <Cell key={p.name} fill={p.color} />
+                      ))}
                     </Pie>
                     <Tooltip />
                     <Legend iconType="circle" />
@@ -170,8 +378,11 @@ export default function UrgentKpiCard({ year, month }: { year: number; month: nu
               </div>
             )}
           </div>
+
           <div className={`${BOX} mt-6 overflow-x-auto`}>
-            <h3 className="text-sm font-black text-[#00263A] mb-3">งานด่วนแยกหน่วยงาน</h3>
+            <h3 className="text-sm font-black text-[#00263A] mb-3">
+              งานด่วนแยกหน่วยงาน
+            </h3>
             {departments.length === 0 ? (
               <p className="text-sm text-[#8A9498]">ยังไม่มีงานด่วนในปีนี้</p>
             ) : (
@@ -191,13 +402,19 @@ export default function UrgentKpiCard({ year, month }: { year: number; month: nu
                 <tbody className="text-center">
                   {departments.map((d) => (
                     <tr key={d.name} className="border-t border-[#D9E1E2]">
-                      <td className="py-1.5 pr-3 text-left font-bold">{d.name}</td>
+                      <td className="py-1.5 pr-3 text-left font-bold">
+                        {d.name}
+                      </td>
                       <td>{d.total}</td>
                       <td>{d.onTime}</td>
                       <td>{d.late}</td>
                       <td>{d.overdue}</td>
                       <td>{d.waiting}</td>
-                      <td>{d.pct === null ? "-" : `${Math.floor(d.pct * 10) / 10}%`}</td>
+                      <td>
+                        {d.pct === null
+                          ? "-"
+                          : `${Math.floor(d.pct * 10) / 10}%`}
+                      </td>
                       <td>{d.yearTotal}</td>
                     </tr>
                   ))}
@@ -205,20 +422,34 @@ export default function UrgentKpiCard({ year, month }: { year: number; month: nu
               </table>
             )}
           </div>
+
           {missed.length > 0 && (
             <div className="overflow-x-auto mt-4">
               <table className="w-full text-sm whitespace-nowrap">
                 <thead className="text-left text-[#8A9498]">
-                  <tr><th>หน่วยงาน</th><th>Lot</th><th>สินค้า</th><th>กำหนด</th><th>เสร็จเมื่อ</th></tr>
+                  <tr>
+                    <th>หน่วยงาน</th>
+                    <th>Lot</th>
+                    <th>สินค้า</th>
+                    <th>กำหนด</th>
+                    <th>เสร็จเมื่อ</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {missed.map((j) => (
-                    <tr key={`${j.source}-${j.job_id}`} className="border-t border-[#D9E1E2]">
+                    <tr
+                      key={`${j.source}-${j.job_id}`}
+                      className="border-t border-[#D9E1E2]"
+                    >
                       <td className="py-1.5 pr-3">{dept(j)}</td>
                       <td className="pr-3">{j.lot_number}</td>
-                      <td className="pr-3">{names[j.product_id ?? ""] || j.product_id}</td>
+                      <td className="pr-3">
+                        {names[j.product_id ?? ""] || j.product_id}
+                      </td>
                       <td className="pr-3">{fmt(j.due_at)}</td>
-                      <td className="text-[#C8102E]">{j.completed_at ? fmt(j.completed_at) : "ยังไม่เสร็จ"}</td>
+                      <td className="text-[#C8102E]">
+                        {j.completed_at ? fmt(j.completed_at) : "ยังไม่เสร็จ"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
