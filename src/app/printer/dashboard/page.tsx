@@ -1,5 +1,11 @@
 "use client";
 
+import { workingMsBetween } from "@/lib/labelCountdown";
+import {
+  getLateReasonOption,
+  LABEL_LATE_REASONS,
+} from "@/lib/labelKpiReasons";
+import { getEffectiveWorkingMs } from "@/lib/labelTimer";
 import {
   calculateProductExpiryDate,
   parseProductShelfLifeMonths,
@@ -39,8 +45,14 @@ import Swal from "sweetalert2";
 import DigitBox from "../components/DigitBox";
 import EditHistory from "../components/EditHistory";
 import Modal from "../components/Modal";
+import LabelCountdown from "./LabelCountdown";
 import { DashboardSkeleton } from "./loading-skeleton";
 import OrderDetailModal from "./OrderDetailModal";
+
+
+
+const COUNTDOWN_START = Date.parse("2026-12-24T08:10:00+07:00");
+const LABEL_LIMIT_MS = 2 * 60 * 60 * 1000; // 2 ชั่วโมง
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
   cancelButtonColor: "#75787B",
@@ -124,6 +136,11 @@ export interface OrderInterface {
   received_by?: string | null;
   received_by_user_id?: string | null;
   received_at?: string | null;
+    no_file_started_at?: string | null;
+  no_file_paused_ms?: number | null;
+    kpi_late_reason?: string | null;
+  kpi_late_note?: string | null;
+  kpi_excluded?: boolean | null;
 }
 
 type AudioContextWindow = Window &
@@ -292,6 +309,7 @@ function formatCalendarDateForSummary(date: string): string {
 
 export default function DashboardPage() {
   const [orders, setOrders] = useState<OrderInterface[]>([]);
+  const [holidays, setHolidays] = useState<Set<string> | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [editingOrder, setEditingOrder] = useState<OrderInterface | null>(null);
   const [editingQuantity, setEditingQuantity] = useState("");
@@ -316,6 +334,20 @@ const [expandedOrder, setExpandedOrder] = useState<OrderInterface | null>(null);
 const [isRefreshing, setIsRefreshing] = useState(false);
 const [department, setDepartment] = useState("");
 
+const isQA = department.trim().toUpperCase().includes("QA");
+
+const loadHolidays = useCallback(async () => {
+  const { data, error } = await supabase
+    .from("company_holidays")
+    .select("holiday_date");
+  if (!error) setHolidays(new Set(data.map((h) => h.holiday_date)));
+}, []);
+
+useEffect(() => {
+  if (role !== "moderator" && role !== "assistant_moderator" && !isQA) return;
+  void loadHolidays();
+}, [role, isQA, loadHolidays, lastRefreshed]);
+  
 const detailPrint = useMemo(
   () => (expandedOrder ? deriveOrderPrintingDisplay(expandedOrder) : null),
   [expandedOrder],
@@ -658,7 +690,6 @@ useEffect(() => {
   }, [orders]);
 
   const isAdmin = role === "moderator" || role === "assistant_moderator";
-  const isQA = department.trim().toUpperCase().includes("QA");
   const copyPrintText = async (orderId: number, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -682,6 +713,28 @@ useEffect(() => {
       sortedOrders.filter((order) => order.is_no_file && !order.is_cancelled),
     [sortedOrders],
   );
+
+  const [isPendingLatePanelOpen, setIsPendingLatePanelOpen] = useState(false);
+
+const pendingLateReasonOrders = useMemo(() => {
+  if (!isAdmin || !holidays) return [];
+  return sortedOrders.filter((order) => {
+    if (order.is_cancelled) return false;
+    if (order.order_type !== "พิมพ์ฉลาก") return false;
+    if (!/^(PD|QA)/i.test(order.created_by_department?.trim() ?? "")) return false;
+    if (Date.parse(order.created_at) < COUNTDOWN_START) return false;
+    if (!order.received_at) return false; // ต้องกดรับฉลากแล้ว
+    if (order.kpi_late_reason) return false; // ยังไม่ได้ระบุสาเหตุ
+
+    const elapsedMs = getEffectiveWorkingMs(
+      order,
+      holidays,
+      Date.parse(order.received_at),
+    );
+    return elapsedMs > LABEL_LIMIT_MS;
+  });
+}, [sortedOrders, holidays, isAdmin]);
+
   const shouldShowPendingFileOrders =
     isAdmin && pendingFileOrders.length > 0;
   const filteredOrders = sortedOrders.filter(
@@ -2103,7 +2156,7 @@ setDue({
     }
   };
 
-  const markReceived = async (order: OrderInterface) => {
+const markReceived = async (order: OrderInterface) => {
   if (!isQA) {
     AppSwal.fire({
       icon: "error",
@@ -2125,51 +2178,50 @@ setDue({
     confirmButtonText: "✓ ยืนยันรับฉลาก",
     cancelButtonText: "ยกเลิก",
   });
+  if (!result.isConfirmed) return;
 
-  if (result.isConfirmed) {
-    try {
-      const receiverName = getCurrentUserIdentifier();
-      const now = new Date().toISOString();
+  try {
+    const nowIso = new Date().toISOString();
+    const receiverName = getCurrentUserIdentifier();
 
-      const { error } = await supabase
-        .from("orders")
-        .update({
-          is_received: true,
-          received_by: receiverName,
-          received_by_user_id: currentUserId,
-          received_at: now,
-        })
-        .eq("id", order.id);
+    const { error } = await supabase
+      .from("orders")
+      .update({
+        is_received: true,
+        received_by: receiverName,
+        received_by_user_id: currentUserId,
+        received_at: nowIso,
+      })
+      .eq("id", order.id);
 
-      if (error) throw error;
+    if (error) throw error;
 
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === order.id
-            ? {
-                ...o,
-                is_received: true,
-                received_by: receiverName,
-                received_by_user_id: currentUserId,
-                received_at: now,
-              }
-            : o,
-        ),
-      );
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === order.id
+          ? {
+              ...o,
+              is_received: true,
+              received_by: receiverName,
+              received_by_user_id: currentUserId,
+              received_at: nowIso,
+            }
+          : o,
+      ),
+    );
 
-      AppSwal.fire({
-        icon: "success",
-        title: "บันทึกการรับฉลากสำเร็จ",
-        timer: 1500,
-        showConfirmButton: false,
-      });
-    } catch {
-      AppSwal.fire({
-        icon: "error",
-        title: "บันทึกไม่สำเร็จ",
-        text: "กรุณาลองใหม่อีกครั้ง",
-      });
-    }
+    AppSwal.fire({
+      icon: "success",
+      title: "บันทึกการรับฉลากสำเร็จ",
+      timer: 1500,
+      showConfirmButton: false,
+    });
+  } catch {
+    AppSwal.fire({
+      icon: "error",
+      title: "บันทึกไม่สำเร็จ",
+      text: "กรุณาลองใหม่อีกครั้ง",
+    });
   }
 };
 
@@ -2178,7 +2230,7 @@ const unmarkReceived = async (order: OrderInterface) => {
     AppSwal.fire({
       icon: "error",
       title: "ไม่มีสิทธิ์",
-      text: "เฉพาะพนักงานแผนก QA เท่านั้น",
+      text: "เฉพาะพนักงานแผนก QA เท่านั้นที่สามารถยกเลิกการรับฉลากได้",
       confirmButtonText: "รับทราบ",
       confirmButtonColor: "#0057B8",
     });
@@ -2194,8 +2246,8 @@ const unmarkReceived = async (order: OrderInterface) => {
       title: "ไม่มีสิทธิ์ยกเลิก",
       html: `
         <div class="text-sm text-gray-600 space-y-1 text-left">
-          <p>คำสั่งนี้ถูกยืนยันรับฉลากโดย <b>${order.received_by}</b> แล้ว</p>
-          <p class="mt-2 text-[#C8102E] font-medium">เฉพาะผู้ที่กดรับเท่านั้นที่สามารถยกเลิกได้</p>
+          <p>คำสั่งนี้ถูกยืนยันรับโดย <b>${order.received_by || "ไม่ระบุ"}</b></p>
+          <p class="mt-2 text-[#C8102E] font-medium">เฉพาะผู้ที่กดรับฉลากเท่านั้นที่สามารถยกเลิกได้</p>
         </div>
       `,
       confirmButtonText: "รับทราบ",
@@ -2206,7 +2258,7 @@ const unmarkReceived = async (order: OrderInterface) => {
 
   const result = await AppSwal.fire({
     title: "ยกเลิกการรับฉลาก?",
-    text: 'คุณต้องการยกเลิกสถานะ "รับฉลากแล้ว" ใช่หรือไม่?',
+    text: `คุณต้องการยกเลิกสถานะ "รับฉลากแล้ว" ของ ${order.product_name} (ล็อต ${order.lot_number}) ใช่หรือไม่?`,
     icon: "warning",
     showCancelButton: true,
     confirmButtonColor: "#C8102E",
@@ -2215,47 +2267,222 @@ const unmarkReceived = async (order: OrderInterface) => {
     cancelButtonText: "ปิด",
   });
 
-  if (result.isConfirmed) {
-    try {
-      const { error } = await supabase
-        .from("orders")
-        .update({
-          is_received: false,
-          received_by: null,
-          received_by_user_id: null,
-          received_at: null,
-        })
-        .eq("id", order.id);
+  if (!result.isConfirmed) return;
 
-      if (error) throw error;
+  try {
+    const { error } = await supabase
+      .from("orders")
+      .update({
+        is_received: false,
+        received_by: null,
+        received_by_user_id: null,
+        received_at: null,
+        kpi_late_reason: null,
+        kpi_late_note: null,
+        kpi_excluded: false,
+        kpi_reason_updated_at: null,
+        kpi_reason_updated_by: null,
+      })
+      .eq("id", order.id);
 
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === order.id
-            ? {
-                ...o,
-                is_received: false,
-                received_by: null,
-                received_by_user_id: null,
-                received_at: null,
-              }
-            : o,
-        ),
-      );
+    if (error) throw error;
 
-      AppSwal.fire({
-        icon: "success",
-        title: "ยกเลิกการรับฉลากสำเร็จ",
-        timer: 1500,
-        showConfirmButton: false,
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === order.id
+          ? {
+              ...o,
+              is_received: false,
+              received_by: null,
+              received_by_user_id: null,
+              received_at: null,
+              kpi_late_reason: null,
+              kpi_late_note: null,
+              kpi_excluded: false,
+            }
+          : o,
+      ),
+    );
+
+    AppSwal.fire({
+      icon: "success",
+      title: "ยกเลิกการรับฉลากสำเร็จ",
+      timer: 1500,
+      showConfirmButton: false,
+    });
+  } catch {
+    AppSwal.fire({
+      icon: "error",
+      title: "ยกเลิกไม่สำเร็จ",
+      text: "กรุณาลองใหม่อีกครั้ง",
+    });
+  }
+};
+
+const updateLateReason = async (order: OrderInterface) => {
+  if (!isAdmin) return;
+
+  const excludedReasons = LABEL_LATE_REASONS.filter((r) => r.excludeFromKpi);
+  const countedReasons = LABEL_LATE_REASONS.filter((r) => !r.excludeFromKpi);
+
+  const { value: formValues, isConfirmed } = await AppSwal.fire({
+    title: "ระบุสาเหตุเกินกำหนด 2 ชม.",
+    html: `
+      <div style="text-align:left;font-size:13px;">
+        <p style="margin-bottom:10px;color:#475569;">
+          คำสั่ง: <b>${order.product_name}</b> (ล็อต ${order.lot_number})
+        </p>
+        <input type="hidden" id="swal-late-reason" value="${order.kpi_late_reason || ""}" />
+
+        <div style="margin-bottom:10px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;padding:8px;">
+          <div style="font-size:12px;font-weight:800;color:#15803d;margin-bottom:6px;">
+            🟢 ยกเว้น KPI (ไม่นับรวมในคะแนน)
+          </div>
+          <div style="display:grid;gap:6px;">
+            ${excludedReasons
+              .map(
+                (r) => `
+                <button type="button" data-code="${r.code}" data-group="excluded"
+                  class="swal-reason-btn"
+                  style="text-align:left;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:13px;cursor:pointer;">
+                  ${r.label}
+                </button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div style="margin-bottom:10px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;padding:8px;">
+          <div style="font-size:12px;font-weight:800;color:#b91c1c;margin-bottom:6px;">
+            🔴 นับ KPI (นำมาคิดรวมในคะแนน)
+          </div>
+          <div style="display:grid;gap:6px;">
+            ${countedReasons
+              .map(
+                (r) => `
+                <button type="button" data-code="${r.code}" data-group="counted"
+                  class="swal-reason-btn"
+                  style="text-align:left;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:13px;cursor:pointer;">
+                  ${r.label}
+                </button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <textarea id="swal-late-note" class="swal2-textarea"
+          placeholder="รายละเอียดเพิ่มเติม (บังคับกรอกเมื่อเลือก 'อื่นๆ')"
+          style="width:100%;margin:0;font-size:13px;height:76px;border-radius:8px;">${order.kpi_late_note || ""}</textarea>
+      </div>
+    `,
+    icon: "warning",
+    showCancelButton: true,
+    confirmButtonText: "✓ บันทึกสาเหตุ",
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#0057B8",
+    cancelButtonColor: "#75787B",
+    didOpen: () => {
+      const hiddenInput = document.getElementById(
+        "swal-late-reason",
+      ) as HTMLInputElement | null;
+      const buttons =
+        document.querySelectorAll<HTMLButtonElement>(".swal-reason-btn");
+
+      const highlightButton = (btn: HTMLButtonElement) => {
+        const isExcluded = btn.dataset.group === "excluded";
+        btn.style.background = isExcluded ? "#dcfce7" : "#fee2e2";
+        btn.style.borderColor = isExcluded ? "#16a34a" : "#dc2626";
+        btn.style.color = isExcluded ? "#14532d" : "#7f1d1d";
+        btn.style.fontWeight = "700";
+      };
+
+      buttons.forEach((btn) => {
+        if (hiddenInput?.value && btn.dataset.code === hiddenInput.value) {
+          highlightButton(btn);
+        }
+        btn.addEventListener("click", () => {
+          if (hiddenInput) hiddenInput.value = btn.dataset.code || "";
+          buttons.forEach((b) => {
+            b.style.background = "#fff";
+            b.style.borderColor = "#cbd5e1";
+            b.style.color = "#0f172a";
+            b.style.fontWeight = "400";
+          });
+          highlightButton(btn);
+        });
       });
-    } catch {
-      AppSwal.fire({
-        icon: "error",
-        title: "ยกเลิกไม่สำเร็จ",
-        text: "กรุณาลองใหม่อีกครั้ง",
-      });
-    }
+    },
+    preConfirm: () => {
+      const reasonEl = document.getElementById(
+        "swal-late-reason",
+      ) as HTMLInputElement | null;
+      const noteEl = document.getElementById(
+        "swal-late-note",
+      ) as HTMLTextAreaElement | null;
+      const code = reasonEl?.value?.trim() ?? "";
+      const note = noteEl?.value?.trim() ?? "";
+
+      if (!code) {
+        Swal.showValidationMessage("กรุณาเลือกสาเหตุที่เกินกำหนด");
+        return false;
+      }
+      const opt = getLateReasonOption(code);
+      if (opt?.requireNote && !note) {
+        Swal.showValidationMessage("กรุณากรอกรายละเอียดเพิ่มเติม");
+        return false;
+      }
+      return {
+        code,
+        note,
+        excludeFromKpi: opt?.excludeFromKpi ?? false,
+      };
+    },
+  });
+
+  if (!isConfirmed || !formValues) return;
+
+  try {
+    const nowIso = new Date().toISOString();
+    const updaterName = getCurrentUserIdentifier();
+
+    const { error } = await supabase
+      .from("orders")
+      .update({
+        kpi_late_reason: formValues.code,
+        kpi_late_note: formValues.note || null,
+        kpi_excluded: formValues.excludeFromKpi,
+        kpi_reason_updated_at: nowIso,
+        kpi_reason_updated_by: updaterName,
+      })
+      .eq("id", order.id);
+
+    if (error) throw error;
+
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === order.id
+          ? {
+              ...o,
+              kpi_late_reason: formValues.code,
+              kpi_late_note: formValues.note || null,
+              kpi_excluded: formValues.excludeFromKpi,
+            }
+          : o,
+      ),
+    );
+
+    AppSwal.fire({
+      icon: "success",
+      title: "บันทึกสาเหตุสำเร็จ",
+      timer: 1500,
+      showConfirmButton: false,
+    });
+  } catch {
+    AppSwal.fire({
+      icon: "error",
+      title: "บันทึกไม่สำเร็จ",
+      text: "กรุณาลองใหม่อีกครั้ง",
+    });
   }
 };
 
@@ -2351,10 +2578,10 @@ const unmarkReceived = async (order: OrderInterface) => {
     }
   };
 
-  const markNoFile = async (order: OrderInterface) => {
+   const markNoFile = async (order: OrderInterface) => {
     const result = await AppSwal.fire({
       title: "แจ้งเตือนไม่มีไฟล์?",
-      text: 'ระบบจะแจ้งสถานะว่า "ไม่มีไฟล์" ให้ทราบ (คำสั่งนี้จะไม่ถูกยกเลิก)',
+      text: 'ระบบจะแจ้งสถานะว่า "ไม่มีไฟล์" และหยุดนับถอยหลัง 2 ชม. ชั่วคราวจนกว่าจะยกเลิก',
       icon: "warning",
       showCancelButton: true,
       confirmButtonColor: "#FF6A13",
@@ -2364,17 +2591,25 @@ const unmarkReceived = async (order: OrderInterface) => {
     });
     if (result.isConfirmed) {
       try {
+        const now = new Date().toISOString();
         const { error } = await supabase
           .from("orders")
-          .update({ is_no_file: true })
+          .update({
+            is_no_file: true,
+            no_file_started_at: now,
+          })
           .eq("id", order.id);
         if (error) throw error;
         setOrders((prev) =>
-          prev.map((o) => (o.id === order.id ? { ...o, is_no_file: true } : o)),
+          prev.map((o) =>
+            o.id === order.id
+              ? { ...o, is_no_file: true, no_file_started_at: now }
+              : o,
+          ),
         );
         AppSwal.fire({
           icon: "success",
-          title: "ทำเครื่องหมายสำเร็จ",
+          title: "ทำเครื่องหมายสำเร็จ (หยุดนับเวลาชั่วคราว)",
           timer: 1500,
           showConfirmButton: false,
         });
@@ -2388,10 +2623,10 @@ const unmarkReceived = async (order: OrderInterface) => {
     }
   };
 
-  const unmarkNoFile = async (order: OrderInterface) => {
+   const unmarkNoFile = async (order: OrderInterface) => {
     const result = await AppSwal.fire({
       title: "ยกเลิกการแจ้งเตือนไม่มีไฟล์?",
-      text: 'สถานะ "ไม่มีไฟล์" จะถูกยกเลิก และคำสั่งจะกลับสู่ปกติ',
+      text: 'สถานะ "ไม่มีไฟล์" จะถูกยกเลิก และระบบจะกลับมานับถอยหลัง 2 ชม. ต่อ',
       icon: "question",
       showCancelButton: true,
       confirmButtonColor: "#00B398",
@@ -2402,19 +2637,39 @@ const unmarkReceived = async (order: OrderInterface) => {
 
     if (result.isConfirmed) {
       try {
+               const addedMs = order.no_file_started_at
+          ? workingMsBetween(
+              Date.parse(order.no_file_started_at),
+              Date.now(),
+              holidays ?? new Set(),
+            )
+          : 0;
+        const nextPausedMs = (Number(order.no_file_paused_ms) || 0) + addedMs;
+
         const { error } = await supabase
           .from("orders")
-          .update({ is_no_file: false })
+          .update({
+            is_no_file: false,
+            no_file_started_at: null,
+            no_file_paused_ms: nextPausedMs,
+          })
           .eq("id", order.id);
         if (error) throw error;
         setOrders((prev) =>
           prev.map((o) =>
-            o.id === order.id ? { ...o, is_no_file: false } : o,
+            o.id === order.id
+              ? {
+                  ...o,
+                  is_no_file: false,
+                  no_file_started_at: null,
+                  no_file_paused_ms: nextPausedMs,
+                }
+              : o,
           ),
         );
         AppSwal.fire({
           icon: "success",
-          title: "ยกเลิกการแจ้งเตือนสำเร็จ",
+          title: "ยกเลิกการแจ้งเตือนสำเร็จ (นับเวลาต่อแล้ว)",
           timer: 1500,
           showConfirmButton: false,
         });
@@ -2853,9 +3108,80 @@ const unmarkReceived = async (order: OrderInterface) => {
               )}
             </div>
           )}
+          {isAdmin && pendingLateReasonOrders.length > 0 && (
+  <div className="w-full rounded-2xl border border-amber-300/30 bg-[#3B2600]/30 text-left">
+    <button
+      type="button"
+      onClick={() => setIsPendingLatePanelOpen((prev) => !prev)}
+      className="flex w-full flex-wrap items-center justify-between gap-3 p-3 text-left transition-colors hover:bg-white/5 md:px-4"
+      aria-expanded={isPendingLatePanelOpen}
+    >
+      <div className="flex items-center gap-2 text-amber-100">
+        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/20">
+          <Clock className="h-4 w-4 text-amber-300" />
+        </span>
+        <div>
+          <h2 className="text-sm font-black">คำสั่งเกิน 2 ชม. รอระบุสาเหตุ</h2>
+          <p className="text-[10px] text-amber-100/70">
+            กดเพื่อดูรายการและคลิกระบุสาเหตุ KPI
+          </p>
         </div>
       </div>
+      <div className="flex items-center gap-3">
+        <span className="rounded-full bg-amber-500 px-3 py-1 text-base font-black text-white">
+          {pendingLateReasonOrders.length} คำสั่ง
+        </span>
+        <ChevronDown
+          className={`h-4 w-4 text-amber-100 transition-transform ${
+            isPendingLatePanelOpen ? "rotate-180" : ""
+          }`}
+        />
+      </div>
+    </button>
 
+    {isPendingLatePanelOpen && (
+      <div className="border-t border-white/10 p-3 md:p-4">
+        <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+          {pendingLateReasonOrders.map((order) => (
+            <div
+              key={order.id}
+              className="flex flex-col justify-between gap-2 rounded-xl border border-amber-300/25 bg-white/5 p-3 text-amber-50"
+            >
+              <button
+                type="button"
+                onClick={() => focusOrder(order)}
+                className="min-w-0 text-left hover:underline"
+                title={`ไปยังคำสั่งล็อต ${order.lot_number}`}
+              >
+                <div className="flex min-w-0 items-start justify-between gap-2">
+                  <span className="shrink-0 text-xs font-black">
+                    ล็อต {order.lot_number}
+                  </span>
+                  <span className="min-w-0 truncate text-right text-[11px] font-semibold text-amber-100/90">
+                    {order.product_name}
+                  </span>
+                </div>
+                <div className="mt-1.5 text-[10px] text-amber-100/70">
+                  รับฉลาก: {formatThaiDateTimeFromISO(order.received_at)}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => updateLateReason(order)}
+                className="w-full rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-black text-amber-950 transition hover:bg-amber-300"
+              >
+                ระบุสาเหตุ
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+  </div>
+)}
+        </div>
+      </div>
       {filteredOrders.length === 0 ? (
         <div className="bg-white/95 rounded-2xl shadow-lg p-12 text-center border border-slate-200/80">
           <div className="text-6xl mb-4 opacity-50">📦</div>
@@ -3197,6 +3523,67 @@ const unmarkReceived = async (order: OrderInterface) => {
                   </div>
                 </div>
               <div className="p-5 flex-1 space-y-4">
+ {isAdmin &&
+  Date.parse(order.created_at) >= COUNTDOWN_START &&
+  order.order_type === "พิมพ์ฉลาก" &&
+  !order.is_cancelled &&
+  /^(PD|QA)/i.test(order.created_by_department?.trim() ?? "") && (() => {
+    const elapsedMs = getEffectiveWorkingMs(
+      order,
+      holidays ?? new Set(),
+      order.received_at ? Date.parse(order.received_at) : Date.now(),
+    );
+    const isLate = elapsedMs > LABEL_LIMIT_MS;
+    const canShowLateReason = Boolean(order.received_at) && isLate;
+    const reasonOpt = order.kpi_late_reason
+      ? getLateReasonOption(order.kpi_late_reason)
+      : null;
+
+    return (
+      <>
+        <LabelCountdown
+          createdAt={order.created_at}
+          receivedAt={order.received_at}
+          holidays={holidays}
+          isNoFile={order.is_no_file}
+          noFileStartedAt={order.no_file_started_at}
+          noFilePausedMs={order.no_file_paused_ms}
+        />
+
+        {canShowLateReason && (
+          <div
+            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+              reasonOpt
+                ? reasonOpt.excludeFromKpi
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-rose-200 bg-rose-50 text-rose-800"
+                : "border-amber-300 bg-amber-50 text-amber-800"
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="font-bold">
+                {reasonOpt
+                  ? `${reasonOpt.excludeFromKpi ? "🟢 ยกเว้น KPI" : "🔴 นับ KPI"}: ${reasonOpt.label}`
+                  : "⚠️ เกิน 2 ชม. — ยังไม่ได้ระบุสาเหตุ"}
+              </div>
+              {order.kpi_late_note && (
+                <div className="mt-0.5 truncate opacity-80">
+                  หมายเหตุ: {order.kpi_late_note}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => updateLateReason(order)}
+              className="shrink-0 rounded-lg border border-current/20 bg-white px-2.5 py-1 text-[11px] font-bold shadow-xs transition hover:bg-white/80"
+            >
+              {reasonOpt ? "แก้ไข" : "ระบุสาเหตุ"}
+            </button>
+          </div>
+        )}
+      </>
+    );
+  })()}
  {order.is_urgent && order.required_at && (() => {
   const status = urgentLabel(order.required_at);
   const isOverdue = !order.is_verified && status === "เกินกำหนด";
