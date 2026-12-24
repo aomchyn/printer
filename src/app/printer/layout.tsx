@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import Sidebar from "./Sidebar";
-import { Menu, Printer, Loader2 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
-import { useRouter, usePathname } from "next/navigation";
-import Swal from "sweetalert2";
 import { isCareerMetricsModerator } from "@/lib/careerMetricsAccess";
+import { supabase } from "@/lib/supabase";
+import { Loader2, Menu, Printer } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import Swal from "sweetalert2";
+import Sidebar from "./Sidebar";
 
 type PrinterLayoutProps = {
   children: React.ReactNode;
@@ -14,9 +14,10 @@ type PrinterLayoutProps = {
 
 export default function PrinterLayout({ children }: PrinterLayoutProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isAuthorized, setIsAuthorized] = useState(false);
+  const [authorizedPath, setAuthorizedPath] = useState<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
+  const isAuthorized = authorizedPath === pathname;
 
   useEffect(() => {
     const checkRole = async () => {
@@ -123,14 +124,26 @@ export default function PrinterLayout({ children }: PrinterLayoutProps) {
           confirmButtonColor: "#0057B8",
         });
         router.push("/printer/dashboard");
+      } else if (
+        (pathname.startsWith("/printer/KPI-Printer") ||
+          pathname.startsWith("/printer/statistics")) &&
+        !isAdminOrMod
+      ) {
+        await Swal.fire({
+          icon: "warning",
+          title: "ไม่มีสิทธิ์เข้าถึง",
+          text: "หน้านี้สำหรับ Moderator, Assistant Moderator และ Operator เท่านั้น",
+          confirmButtonColor: "#0057B8",
+        });
+        router.replace("/printer/dashboard");
       } else {
-        setIsAuthorized(true);
+        setAuthorizedPath(pathname);
       }
     };
 
     checkRole();
   }, [router, pathname]);
-  if (!isAuthorized) {
+  if (authorizedPath === null) {
     return (
       <div className="relative min-h-[100dvh] overflow-hidden bg-[#F5F7F8] px-5">
         {/* Background decoration */}
@@ -239,7 +252,14 @@ export default function PrinterLayout({ children }: PrinterLayoutProps) {
         <div className="mx-auto w-full max-w-[1920px] min-h-full flex flex-col">
           {/* Content Box (ใช้ flex-1 เพื่อดัน Footer) */}
           <div className="flex-1 rounded-lg p-4 md:p-6 text-[#101820] w-full">
-            {children}
+            {isAuthorized ? (
+              children
+            ) : (
+              <div role="status" className="flex justify-center py-20">
+                <Loader2 className="h-8 w-8 animate-spin text-[#0057B8]" />
+                <span className="sr-only">กำลังตรวจสอบสิทธิ์</span>
+              </div>
+            )}
           </div>
 
           {/* Footer (เพิ่ม shrink-0 ป้องกันโดนบีบ) */}

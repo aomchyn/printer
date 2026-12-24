@@ -23,10 +23,8 @@ import {
   YAxis,
 } from "recharts";
 import Swal from "sweetalert2";
-import PaperWasteKpiCard from "./PaperWasteKpiCard";
 import PeakTimeExplorer from "./PeakTimeExplorer";
 import StatisticsSkeleton from "./skeleton-loading-statistics";
-import UrgentKpiCard from "./UrgentKpiCard";
 
 export interface OrderInterface {
   id: number;
@@ -1266,9 +1264,6 @@ export default function StatisticsPage() {
 
               <PeakTimeExplorer days={peakDayData} />
             </section>
-
-            <UrgentKpiCard year={selectedYear} month={selectedMonth} />
-            <PaperWasteKpiCard year={selectedYear} month={selectedMonth} />
 
             {/* ── Section label helper ─────────────────────────────── */}
             {/* Reusable inline component for section headings */}

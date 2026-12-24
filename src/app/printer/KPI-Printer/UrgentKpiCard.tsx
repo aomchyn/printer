@@ -3,20 +3,21 @@
 import { supabase } from "@/lib/supabase";
 import { useEffect, useState } from "react";
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  LabelList,
-  Legend,
-  Pie,
-  PieChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Cell,
+    LabelList,
+    Legend,
+    Pie,
+    PieChart,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
 } from "recharts";
+import { fetchKpiRows } from "./fetchKpiRows";
 
 const TARGET = 95; // ผ่านเมื่อได้ตั้งแต่ค่านี้ (หลุดได้ไม่เกิน 5%)
 const BOX = "bg-white border border-[#D9E1E2] rounded-2xl p-6";
@@ -86,30 +87,30 @@ export default function UrgentKpiCard({
 
   useEffect(() => {
     let active = true;
-    supabase
-      .from("urgent_kpi_jobs")
-      .select("*")
-      .gte("due_at", new Date(year, 0, 1).toISOString())
-      .lt("due_at", new Date(year + 1, 0, 1).toISOString())
-      .order("due_at")
-      .then(async ({ data, error }) => {
-        if (!active) return;
-        setError(Boolean(error));
-        const rows = (data as Job[]) ?? [];
-        setJobs(rows);
+    const load = async () => {
+      const rows = await fetchKpiRows<Job>("urgent_kpi_jobs", year);
+      if (!active) return;
+      setError(false);
+      setJobs(rows);
 
-        // ดึงชื่อสินค้าจากรหัส
-        const ids = [...new Set(rows.map((j) => j.product_id).filter(Boolean))];
-        if (ids.length === 0) return;
+      // ดึงชื่อสินค้าจากรหัส แบ่งทีละ 200 กัน URL ยาวเกินและติดเพดานแถว
+      const ids = [...new Set(rows.map((j) => j.product_id).filter(Boolean))];
+      const found: Record<string, string> = {};
+      for (let i = 0; i < ids.length; i += 200) {
         const { data: products } = await supabase
           .from("fgcode")
           .select("id, name")
-          .in("id", ids);
+          .in("id", ids.slice(i, i + 200));
         if (!active) return;
-        setNames(
-          Object.fromEntries((products ?? []).map((p) => [p.id, p.name])),
-        );
-      });
+        for (const p of products ?? []) found[p.id] = p.name;
+      }
+      setNames(found);
+    };
+    load().catch(() => {
+      if (!active) return;
+      setError(true);
+      setJobs([]);
+    });
     return () => {
       active = false;
     };

@@ -1,32 +1,34 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useRouter, usePathname } from "next/navigation";
-import Swal from "sweetalert2";
-import { supabase } from "@/lib/supabase";
-import {
-  X,
-  Printer,
-  UserCircle,
-  LogOut,
-  LineChart,
-  Package,
-  ShoppingCart,
-  Users,
-  History,
-  ShieldAlert,
-  Trash2,
-  Activity,
-  Layers,
-  Eye,
-  EyeOff,
-  BriefcaseBusiness,
-} from "lucide-react";
+import { shouldShowCareerMetricsNavigation } from "@/lib/careerMetricsAccess";
 import {
   PASSWORD_POLICY_MESSAGE,
   validatePassword,
 } from "@/lib/passwordPolicy";
-import { shouldShowCareerMetricsNavigation } from "@/lib/careerMetricsAccess";
+import { supabase } from "@/lib/supabase";
+import {
+  Activity,
+  BriefcaseBusiness,
+  Eye,
+  EyeOff,
+  History,
+  Layers,
+  LineChart,
+  LogOut,
+  Package,
+  Printer,
+  ShieldAlert,
+  ShoppingCart,
+  Tags,
+  Target,
+  Trash2,
+  UserCircle,
+  Users,
+  X,
+} from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import Swal from "sweetalert2";
 import { CAREER_METRICS_COPY } from "./career-metrics/copy";
 
 interface SidebarProps {
@@ -512,6 +514,10 @@ border-r border-white/10 shadow-2xl
               <History className="w-4 h-4" />,
               "Statistics",
             )}
+          {(role === "moderator" ||
+            role === "assistant_moderator" ||
+            role === "operator") &&
+            navItem("/printer/KPI-Printer", <Target size={18} />, "KPI-Printer")}
           {navItem(
             "/printer/product",
             <Package className="w-4 h-4" />,

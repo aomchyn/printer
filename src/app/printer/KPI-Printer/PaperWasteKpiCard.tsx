@@ -1,20 +1,20 @@
 "use client";
 
-import { supabase } from "@/lib/supabase";
 import { useEffect, useMemo, useState } from "react";
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  LabelList,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Cell,
+    LabelList,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
 } from "recharts";
 import { getWasteReasonLabel } from "../constants/wasteReasons";
+import { fetchKpiRows } from "./fetchKpiRows";
 
 const WASTE_KPI_TARGET = 1; // อัตราสูญเสีย KPI ต้องน้อยกว่า 1%
 const SHORT_MONTHS = [
@@ -56,15 +56,16 @@ export default function PaperWasteKpiCard({
 
   useEffect(() => {
     let active = true;
-    supabase
-      .from("paper_waste_kpi_records")
-      .select("*")
-      .gte("created_at", new Date(year, 0, 1).toISOString())
-      .lt("created_at", new Date(year + 1, 0, 1).toISOString())
-      .then(({ data, error }) => {
+    fetchKpiRows<WasteKpiRow>("paper_waste_kpi_records", year)
+      .then((data) => {
         if (!active) return;
-        setError(Boolean(error));
-        setRows((data as WasteKpiRow[]) ?? []);
+        setError(false);
+        setRows(data);
+      })
+      .catch(() => {
+        if (!active) return;
+        setError(true);
+        setRows([]);
       });
     return () => {
       active = false;
