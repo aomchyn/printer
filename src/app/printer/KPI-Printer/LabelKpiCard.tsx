@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Clock,
   Hourglass,
-  ShieldOff,
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -145,23 +144,21 @@ export default function LabelKpiCard({
       monthIndex: m,
       onTime: 0,
       late: 0,
-      excluded: 0,
       overdueWaiting: 0,
       waiting: 0,
-      totalCompleted: 0,
+      totalCounted: 0,
       kpiPercent: null as number | null,
     }));
 
     // 2. สรุปเฉพาะเดือนที่เลือก + แยกตามแผนก
     let onTime = 0;
     let late = 0;
-    let excluded = 0;
     let overdueWaiting = 0;
     let waiting = 0;
     const missed: Array<
       LabelOrderRow & {
         elapsedMinutes: number;
-        status: "late" | "overdue" | "excluded";
+        status: "late" | "overdue";
       }
     > = [];
     const deptMap = new Map<
@@ -170,7 +167,6 @@ export default function LabelKpiCard({
         dept: string;
         onTime: number;
         late: number;
-        excluded: number;
         overdue: number;
         waiting: number;
       }
@@ -187,30 +183,14 @@ export default function LabelKpiCard({
           dept: deptKey,
           onTime: 0,
           late: 0,
-          excluded: 0,
           overdue: 0,
           waiting: 0,
         });
       }
-           const d = deptMap.get(deptKey);
+      const d = deptMap.get(deptKey);
       const elapsed = getEffectiveWorkingMs(o, holidays, now);
 
-      // กรณียกเว้น KPI -> ให้นับรวมเป็นทันเวลา (ทำ KPI ได้)
-      if (o.kpi_excluded) {
-        if (monthly[mIdx]) monthly[mIdx].onTime++;
-        if (isSelectedMonth) {
-          onTime++;
-          if (d) d.onTime++;
-          // ถ้ายังอยากให้แสดงในตาราง "รายการที่เกิน 2 ชม." ด้านล่างไว้ดูประวัติ ก็คง push นี้ไว้ได้ครับ
-          missed.push({
-            ...o,
-            elapsedMinutes: Math.round(elapsed / 60000),
-            status: "excluded",
-          });
-        }
-        continue;
-      }
-
+      // นับทั้งหมด ไม่มีการยกเว้น KPI
       if (o.received_at) {
         if (elapsed <= LIMIT_MS) {
           if (monthly[mIdx]) monthly[mIdx].onTime++;
@@ -253,24 +233,24 @@ export default function LabelKpiCard({
     }
 
     for (const m of monthly) {
-      m.totalCompleted = m.onTime + m.late;
+      m.totalCounted = m.onTime + m.late + m.overdueWaiting;
       m.kpiPercent =
-        m.totalCompleted > 0
-          ? Number(((m.onTime / m.totalCompleted) * 100).toFixed(1))
+        m.totalCounted > 0
+          ? Number(((m.onTime / m.totalCounted) * 100).toFixed(1))
           : null;
     }
 
-    const totalCompleted = onTime + late;
-    const percent = totalCompleted > 0 ? (onTime / totalCompleted) * 100 : null;
+    const totalMissed = late + overdueWaiting;
+    const totalCounted = onTime + totalMissed;
+    const percent = totalCounted > 0 ? (onTime / totalCounted) * 100 : null;
     const passed = percent !== null ? percent >= TARGET_PERCENT : null;
     const allowedMiss = Math.floor(
-      totalCompleted * ((100 - TARGET_PERCENT) / 100),
+      totalCounted * ((100 - TARGET_PERCENT) / 100),
     );
 
     const pie = [
       { name: "ทันเวลา (≤2 ชม.)", value: onTime, color: "#00B398" },
       { name: "รับช้า (>2 ชม.)", value: late, color: "#C8102E" },
-      { name: "ยกเว้น KPI", value: excluded, color: "#64748B" },
       {
         name: "เลย 2 ชม. (ยังไม่รับ)",
         value: overdueWaiting,
@@ -287,10 +267,10 @@ export default function LabelKpiCard({
       stats: {
         onTime,
         late,
-        excluded,
         overdueWaiting,
         waiting,
-        totalCompleted,
+        totalMissed,
+        totalCounted,
         percent,
         passed,
         allowedMiss,
@@ -318,6 +298,7 @@ export default function LabelKpiCard({
           </h2>
           <p className="text-xs text-[#5F6B70]">
             เป้าหมาย: QA กดรับฉลากไม่เกิน 2 ชม. อย่างน้อย {TARGET_PERCENT}%
+            (พลาดได้ไม่เกิน {100 - TARGET_PERCENT}%)
           </p>
         </div>
         {stats.percent !== null && (
@@ -341,7 +322,7 @@ export default function LabelKpiCard({
       ) : (
         <>
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div className="rounded-xl border border-[#D9E1E2] bg-[#F8FAFC] p-3">
               <div className="text-[11px] font-bold text-[#5F6B70]">
                 อัตราผ่าน KPI
@@ -374,14 +355,6 @@ export default function LabelKpiCard({
                 {stats.late}
               </div>
             </div>
-            <div className="rounded-xl border border-slate-300 bg-slate-100 p-3">
-              <div className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
-                <ShieldOff className="h-3.5 w-3.5" /> ยกเว้น KPI
-              </div>
-              <div className="mt-1 text-2xl font-black text-slate-700 tabular-nums">
-                {stats.excluded}
-              </div>
-            </div>
             <div className="rounded-xl border border-[#FF6A13]/25 bg-[#FFF0E7] p-3">
               <div className="flex items-center gap-1 text-[11px] font-bold text-[#9A3412]">
                 <Hourglass className="h-3.5 w-3.5" /> เลย 2 ชม. (ยังไม่รับ)
@@ -400,10 +373,10 @@ export default function LabelKpiCard({
             </div>
             <div className="rounded-xl border border-[#0057B8]/20 bg-[#EAF3FC] p-3">
               <div className="text-[11px] font-bold text-[#0057B8]">
-                พลาด / โควต้าที่พลาดได้
+                พลาด / โควต้า 2%
               </div>
               <div className="mt-1 text-2xl font-black text-[#00263A] tabular-nums">
-                {stats.late} / {stats.allowedMiss}
+                {stats.totalMissed} / {stats.allowedMiss}
               </div>
             </div>
           </div>
@@ -423,9 +396,14 @@ export default function LabelKpiCard({
                     <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
                     <Tooltip
                       formatter={(
-                        val: number | string | ReadonlyArray<number | string> | undefined,
+                        val:
+                          | number
+                          | string
+                          | ReadonlyArray<number | string>
+                          | undefined,
                       ) => {
-                        const n = typeof val === "number" ? val : Number(val ?? 0);
+                        const n =
+                          typeof val === "number" ? val : Number(val ?? 0);
                         return `${Number.isFinite(n) ? n : val ?? 0}%`;
                       }}
                     />
@@ -522,12 +500,6 @@ export default function LabelKpiCard({
                       fill="#C8102E"
                     />
                     <Bar
-                      dataKey="excluded"
-                      name="ยกเว้น KPI"
-                      stackId="a"
-                      fill="#64748B"
-                    />
-                    <Bar
                       dataKey="overdueWaiting"
                       name="เลย 2 ชม. (ยังไม่รับ)"
                       stackId="a"
@@ -559,9 +531,6 @@ export default function LabelKpiCard({
                       <th className="px-3 py-2 font-bold text-right">ทันเวลา</th>
                       <th className="px-3 py-2 font-bold text-right">รับช้า</th>
                       <th className="px-3 py-2 font-bold text-right">
-                        ยกเว้น KPI
-                      </th>
-                      <th className="px-3 py-2 font-bold text-right">
                         เลยกำหนด
                       </th>
                       <th className="px-3 py-2 font-bold text-right">รอรับ</th>
@@ -572,7 +541,7 @@ export default function LabelKpiCard({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {deptRows.map((d) => {
-                      const done = d.onTime + d.late;
+                      const done = d.onTime + d.late + d.overdue;
                       const pct = done > 0 ? (d.onTime / done) * 100 : null;
                       return (
                         <tr key={d.dept}>
@@ -584,9 +553,6 @@ export default function LabelKpiCard({
                           </td>
                           <td className="px-3 py-2 text-right font-bold text-[#C8102E] tabular-nums">
                             {d.late}
-                          </td>
-                          <td className="px-3 py-2 text-right font-bold text-slate-600 tabular-nums">
-                            {d.excluded}
                           </td>
                           <td className="px-3 py-2 text-right font-bold text-[#9A3412] tabular-nums">
                             {d.overdue}
@@ -653,18 +619,14 @@ export default function LabelKpiCard({
                           <td className="px-3 py-2 whitespace-nowrap">
                             <span
                               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                m.status === "excluded"
-                                  ? "bg-slate-200 text-slate-700"
-                                  : m.status === "late"
-                                    ? "bg-[#FCEAEC] text-[#C8102E]"
-                                    : "bg-[#FFF0E7] text-[#9A3412]"
+                                m.status === "late"
+                                  ? "bg-[#FCEAEC] text-[#C8102E]"
+                                  : "bg-[#FFF0E7] text-[#9A3412]"
                               }`}
                             >
-                              {m.status === "excluded"
-                                ? "ยกเว้น KPI"
-                                : m.status === "late"
-                                  ? "รับช้า (นับ KPI)"
-                                  : "ยังไม่รับ (เลยกำหนด)"}
+                              {m.status === "late"
+                                ? "รับช้า (>2 ชม.)"
+                                : "ยังไม่รับ (เลยกำหนด)"}
                             </span>
                           </td>
                           <td className="px-3 py-2 text-slate-600">
@@ -675,13 +637,7 @@ export default function LabelKpiCard({
                               </div>
                             )}
                           </td>
-                          <td
-                            className={`px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap ${
-                              m.status === "excluded"
-                                ? "text-slate-500"
-                                : "text-[#C8102E]"
-                            }`}
-                          >
+                          <td className="px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap text-[#C8102E]">
                             {fmtDuration(m.elapsedMinutes)}
                           </td>
                         </tr>
