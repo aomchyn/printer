@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabase";
 import {
   Activity,
   BriefcaseBusiness,
+  CalendarDays,
   Eye,
   EyeOff,
   History,
@@ -548,6 +549,18 @@ border-r border-white/10 shadow-2xl
                   "/printer/stock",
                   <Package className="w-4 h-4" />,
                   "Paper Stock",
+                  "bg-[#0057B8] text-white border-[#00AEC7]/40",
+                )}
+                {navItem(
+  "/printer/holidays",
+  <CalendarDays className="w-4 h-4" />,
+  "วันหยุดบริษัท",
+  "bg-[#0057B8] text-white border-[#00AEC7]/40",
+)}
+                {navItem(
+                  "/printer/excess-labels",
+                  <Tags className="w-4 h-4" />,
+                  "ฉลากเกิน",
                   "bg-[#0057B8] text-white border-[#00AEC7]/40",
                 )}
                 {navItem(

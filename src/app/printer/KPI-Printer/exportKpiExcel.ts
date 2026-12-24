@@ -1,40 +1,169 @@
+import { getEffectiveWorkingMs } from "@/lib/labelTimer";
+import { supabase } from "@/lib/supabase";
 import ExcelJS from "exceljs";
 import { fetchKpiRows } from "./fetchKpiRows";
 
-// ต้องตรงกับ TARGET ใน UrgentKpiCard และ WASTE_KPI_TARGET ใน PaperWasteKpiCard
+// ต้องตรงกับ TARGET ใน UrgentKpiCard, WASTE_KPI_TARGET ใน PaperWasteKpiCard และ TARGET_PERCENT ใน LabelKpiCard
 const URGENT_TARGET = 95; // ผ่านเมื่อ >= 95%
 const WASTE_TARGET = 1; // ผ่านเมื่อ < 1%
+const LABEL_TARGET = 98; // ผ่านเมื่อ >= 98%
+const COUNTDOWN_START = Date.parse("2026-12-24T08:10:00+07:00");
+const LIMIT_MS = 2 * 60 * 60 * 1000; // 2 ชั่วโมง
 
 const MONTHS = [
-  "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
-  "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+  "มกราคม",
+  "กุมภาพันธ์",
+  "มีนาคม",
+  "เมษายน",
+  "พฤษภาคม",
+  "มิถุนายน",
+  "กรกฎาคม",
+  "สิงหาคม",
+  "กันยายน",
+  "ตุลาคม",
+  "พฤศจิกายน",
+  "ธันวาคม",
 ];
 
 type Urgent = { due_at: string; completed_at: string | null };
-type Waste = { created_at: string; total_a3: number; waste_a3: number; waste_a3_is_kpi: boolean };
+type Waste = {
+  created_at: string;
+  total_a3: number;
+  waste_a3: number;
+  waste_a3_is_kpi: boolean;
+};
+type LabelOrder = {
+  id: number;
+  created_at: string;
+  received_at: string | null;
+  no_file_started_at?: string | null;
+  no_file_paused_ms?: number | null;
+  created_by_department: string | null;
+};
+
+async function fetchHolidays(): Promise<Set<string>> {
+  const { data, error } = await supabase
+    .from("company_holidays")
+    .select("holiday_date");
+  if (error || !data) return new Set();
+  return new Set(data.map((h) => h.holiday_date));
+}
+
+async function fetchLabelOrders(year: number): Promise<LabelOrder[]> {
+  const start = new Date(Date.UTC(year, 0, 1, -7, 0, 0)).toISOString();
+  const end = new Date(Date.UTC(year + 1, 0, 1, -7, 0, 0)).toISOString();
+  let allRows: LabelOrder[] = [];
+  let from = 0;
+  const pageSize = 1000;
+  let hasMore = true;
+
+  while (hasMore) {
+    const { data, error } = await supabase
+      .from("orders")
+      .select(
+        "id, created_at, received_at, no_file_started_at, no_file_paused_ms, created_by_department",
+      )
+      .eq("is_deleted", false)
+      .eq("is_cancelled", false)
+      .eq("order_type", "พิมพ์ฉลาก")
+      .gte("created_at", start)
+      .lt("created_at", end)
+      .range(from, from + pageSize - 1);
+
+    if (error) throw error;
+    if (data && data.length > 0) {
+      allRows = [...allRows, ...(data as LabelOrder[])];
+      from += pageSize;
+      hasMore = data.length === pageSize;
+    } else {
+      hasMore = false;
+    }
+  }
+
+  return allRows.filter(
+    (o) =>
+      Date.parse(o.created_at) >= COUNTDOWN_START &&
+      /^(PD|QA)/i.test(o.created_by_department?.trim() ?? ""),
+  );
+}
 
 export async function exportKpiExcel(year: number) {
-  const [urgent, waste] = await Promise.all([
+   const [urgent, waste, labelOrders, holidays] = await Promise.all([
     fetchKpiRows<Urgent>("urgent_kpi_jobs", year),
     fetchKpiRows<Waste>("paper_waste_kpi_records", year),
+    fetchLabelOrders(year),
+    fetchHolidays(),
   ]);
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(`KPI ${year}`, {
-    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 1 },
+    pageSetup: {
+      paperSize: 9,
+      orientation: "landscape",
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 1,
+    },
   });
-  ws.columns = [16, 12, 10, 12, 12, 16, 14, 14, 12, 16].map((width) => ({ width }));
+  // A-F (งานด่วน), G-J (กระดาษเสีย), K-O (รับฉลาก 2 ชม.)
+  ws.columns = [16, 12, 10, 12, 12, 16, 14, 14, 12, 16, 12, 10, 14, 12, 16].map(
+    (width) => ({ width }),
+  );
 
   ws.addRow([`สรุป KPI ประจำปี ${year}`]).font = { bold: true, size: 16 };
-  ws.mergeCells("A1:J1");
-  ws.addRow(["เดือน", `งานด่วน (เป้า ≥ ${URGENT_TARGET}%)`, "", "", "", "", `กระดาษเสีย KPI (เป้า < ${WASTE_TARGET}%)`]);
-  ws.addRow(["", "ทันเวลา", "หลุด", "ยังไม่ครบกำหนด", "% ทันเวลา", "ผล", "A3 ใช้ทั้งหมด", "A3 เสีย KPI", "% เสีย", "ผล"]);
-  ["A2:A3", "B2:F2", "G2:J2"].forEach((range) => ws.mergeCells(range));
+  ws.mergeCells("A1:O1");
+  ws.addRow([
+    "เดือน",
+    `งานด่วน (เป้า ≥ ${URGENT_TARGET}%)`,
+    "",
+    "",
+    "",
+    "",
+    `กระดาษเสีย KPI (เป้า < ${WASTE_TARGET}%)`,
+    "",
+    "",
+    "",
+    `รับฉลากภายใน 2 ชม. PD/QA (เป้า ≥ ${LABEL_TARGET}%)`,
+  ]);
+  ws.addRow([
+    "",
+    "ทันเวลา",
+    "หลุด",
+    "ยังไม่ครบกำหนด",
+    "% ทันเวลา",
+    "ผล",
+    "A3 ใช้ทั้งหมด",
+    "A3 เสีย KPI",
+    "% เสีย",
+    "ผล",
+    "ทันเวลา",
+    "รับช้า",
+    "ยังไม่ครบกำหนด",
+    "% ทันเวลา",
+    "ผล",
+  ]);
+  ["A2:A3", "B2:F2", "G2:J2", "K2:O2"].forEach((range) => ws.mergeCells(range));
 
   const now = new Date();
-  const count = { urgentPass: 0, urgentFail: 0, wastePass: 0, wasteFail: 0 };
+  const getBkkMonth = (iso: string) =>
+    Number(
+      new Date(iso).toLocaleString("en-US", {
+        timeZone: "Asia/Bangkok",
+        month: "numeric",
+      }),
+    ) - 1;
+
+  const count = {
+    urgentPass: 0,
+    urgentFail: 0,
+    wastePass: 0,
+    wasteFail: 0,
+    labelPass: 0,
+    labelFail: 0,
+  };
 
   MONTHS.forEach((name, m) => {
+    // 1. งานด่วน
     const jobs = urgent.filter((j) => new Date(j.due_at).getMonth() === m);
     const missed = jobs.filter((j) =>
       j.completed_at
@@ -42,53 +171,116 @@ export async function exportKpiExcel(year: number) {
         : Date.parse(j.due_at) < now.getTime(),
     ).length;
     const onTime = jobs.filter(
-      (j) => j.completed_at && Date.parse(j.completed_at) <= Date.parse(j.due_at),
+      (j) =>
+        j.completed_at && Date.parse(j.completed_at) <= Date.parse(j.due_at),
     ).length;
     const counted = onTime + missed;
-    const urgentPct = counted ? Math.floor((onTime / counted) * 1000) / 10 : null;
+    const urgentPct = counted
+      ? Math.floor((onTime / counted) * 1000) / 10
+      : null;
 
-    const records = waste.filter((r) => new Date(r.created_at).getMonth() === m);
+    // 2. กระดาษเสีย
+    const records = waste.filter(
+      (r) => new Date(r.created_at).getMonth() === m,
+    );
     const totalA3 = records.reduce((s, r) => s + (r.total_a3 || 0), 0);
-    const kpiA3 = records.filter((r) => r.waste_a3_is_kpi).reduce((s, r) => s + (r.waste_a3 || 0), 0);
-    const wastePct = totalA3 > 0 ? Number(((kpiA3 / totalA3) * 100).toFixed(2)) : null;
+    const kpiA3 = records
+      .filter((r) => r.waste_a3_is_kpi)
+      .reduce((s, r) => s + (r.waste_a3 || 0), 0);
+    const wastePct =
+      totalA3 > 0 ? Number(((kpiA3 / totalA3) * 100).toFixed(2)) : null;
+
+      // 3. รับฉลากภายใน 2 ชม. (PD/QA) — หักเวลารอไฟล์แล้ว
+    const lOrders = labelOrders.filter((o) => getBkkMonth(o.created_at) === m);
+       const labelOnTime = lOrders.filter(
+      (o) => o.received_at && getEffectiveWorkingMs(o, holidays, now.getTime()) <= LIMIT_MS,
+    ).length;
+    const labelLate = lOrders.filter(
+      (o) => getEffectiveWorkingMs(o, holidays, now.getTime()) > LIMIT_MS,
+    ).length;
+    const labelCounted = labelOnTime + labelLate;
+    const labelPct = labelCounted
+      ? Number(((labelOnTime / labelCounted) * 100).toFixed(1))
+      : null;
 
     const current = year === now.getFullYear() && m === now.getMonth();
     const result = (pct: number | null, passed: boolean) =>
-      pct === null ? "ไม่มีข้อมูล" : `${passed ? "ผ่าน" : "หลุดเป้า"}${current ? " (ยังไม่จบเดือน)" : ""}`;
+      pct === null
+        ? "ไม่มีข้อมูล"
+        : `${passed ? "ผ่าน" : "หลุดเป้า"}${current ? " (ยังไม่จบเดือน)" : ""}`;
 
     const urgentOk = urgentPct !== null && urgentPct >= URGENT_TARGET;
     const wasteOk = wastePct !== null && wastePct < WASTE_TARGET;
+    const labelOk = labelPct !== null && labelPct >= LABEL_TARGET;
+
     if (urgentPct !== null) count[urgentOk ? "urgentPass" : "urgentFail"]++;
     if (wastePct !== null) count[wasteOk ? "wastePass" : "wasteFail"]++;
+    if (labelPct !== null) count[labelOk ? "labelPass" : "labelFail"]++;
 
     const row = ws.addRow([
       name,
-      onTime, missed, jobs.length - counted,
-      urgentPct === null ? "-" : urgentPct / 100, result(urgentPct, urgentOk),
-      totalA3, kpiA3,
-      wastePct === null ? "-" : wastePct / 100, result(wastePct, wasteOk),
+      onTime,
+      missed,
+      jobs.length - counted,
+      urgentPct === null ? "-" : urgentPct / 100,
+      result(urgentPct, urgentOk),
+      totalA3,
+      kpiA3,
+      wastePct === null ? "-" : wastePct / 100,
+      result(wastePct, wasteOk),
+      labelOnTime,
+      labelLate,
+      lOrders.length - labelCounted,
+      labelPct === null ? "-" : labelPct / 100,
+      result(labelPct, labelOk),
     ]);
     row.getCell(5).numFmt = "0.0%";
     row.getCell(9).numFmt = "0.00%";
+    row.getCell(14).numFmt = "0.0%";
 
-    for (const [col, pct, ok] of [[6, urgentPct, urgentOk], [10, wastePct, wasteOk]] as const) {
+    for (const [col, pct, ok] of [
+      [6, urgentPct, urgentOk],
+      [10, wastePct, wasteOk],
+      [15, labelPct, labelOk],
+    ] as const) {
       if (pct === null) continue;
       const cell = row.getCell(col);
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: ok ? "FFE6F8F4" : "FFFCEAEC" } };
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: ok ? "FFE6F8F4" : "FFFCEAEC" },
+      };
       cell.font = { bold: true, color: { argb: ok ? "FF008C78" : "FFC8102E" } };
     }
   });
 
   ws.addRow([
-    "รวมทั้งปี", "", "", "", "",
-    `ผ่าน ${count.urgentPass} / หลุด ${count.urgentFail}`, "", "", "",
+    "รวมทั้งปี",
+    "",
+    "",
+    "",
+    "",
+    `ผ่าน ${count.urgentPass} / หลุด ${count.urgentFail}`,
+    "",
+    "",
+    "",
     `ผ่าน ${count.wastePass} / หลุด ${count.wasteFail}`,
+    "",
+    "",
+    "",
+    "",
+    `ผ่าน ${count.labelPass} / หลุด ${count.labelFail}`,
   ]).font = { bold: true };
 
   for (let r = 2; r <= ws.rowCount; r++) {
-    for (let c = 1; c <= 10; c++) {
+    for (let c = 1; c <= 15; c++) {
       const cell = ws.getRow(r).getCell(c);
-      cell.border = { top: { style: "thin" }, left: { style: "thin" }, bottom: { style: "thin" }, right: { style: "thin" } };
+      cell.border = {
+        top: { style: "thin" },
+        left: { style: "thin" },
+        bottom: { style: "thin" },
+        right: { style: "thin" },
+      };
       cell.alignment = { horizontal: "center", vertical: "middle" };
       if (r <= 3) cell.font = { bold: true };
     }
