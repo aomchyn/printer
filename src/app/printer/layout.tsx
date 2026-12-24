@@ -244,7 +244,16 @@ export default function PrinterLayout({ children }: PrinterLayoutProps) {
         </div>
       </div>
 
-      <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
+      {/* จอคอม: ซ่อนเมนูไว้ โผล่เมื่อเอาเมาส์ชิดขอบซ้าย (มือถือใช้ปุ่มเมนูเหมือนเดิม) */}
+      <div className="contents md:flex md:fixed md:inset-y-0 md:-left-72 md:z-50 md:transition-[left] md:duration-300 md:hover:left-0 md:has-[:focus-visible]:left-0 md:after:absolute md:after:inset-y-0 md:after:-right-4 md:after:w-4">
+        <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
+        <div
+          aria-hidden="true"
+          className="hidden md:flex absolute left-full top-1/2 -translate-y-1/2 h-24 w-6 items-center justify-center rounded-r-xl bg-[#00263A] text-white shadow-lg"
+        >
+          <Menu size={16} />
+        </div>
+      </div>
 
       {/* Main Content (เอา flex ออกจาก main เพื่อแก้บั๊ก scroll) */}
       <main className="flex-1 p-4 md:p-8 overflow-y-auto w-full relative">
