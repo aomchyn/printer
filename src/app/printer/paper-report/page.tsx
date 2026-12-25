@@ -5,6 +5,9 @@ import {
   generateDocument,
   generateMergedDocumentsToSingleDocx,
 } from "@/lib/docxExport";
+import { calculateExcessLabelUsage, mapExcessLabelError } from "@/lib/excessLabel";
+import { resolveExpiryForExcessLot } from "@/lib/excessLabelExpiry";
+import { loadReportExcess } from "@/lib/paperReportExcess";
 import { getSignatureStoragePath } from "@/lib/signatureStorage";
 import { supabase } from "@/lib/supabase";
 import { useDepartments } from "@/lib/useDepartments";
@@ -58,6 +61,8 @@ interface ProductRecord {
   name?: string | null;
   qty_per_a3: number;
   default_paper_type?: string | null;
+  exp?: string | null;
+  expiry_offset_days?: number | null;
 }
 
 interface ProductMeta {
@@ -314,7 +319,7 @@ export default function PaperReportPage() {
       while (fgHasMore) {
         const { data } = await supabase
           .from("fgcode")
-          .select("id, name, qty_per_a3, default_paper_type")
+          .select("id, name, qty_per_a3, default_paper_type, exp, expiry_offset_days")
           .range(fgFrom, fgFrom + PAGE_SIZE - 1);
         if (data && data.length > 0) {
           allFgData = [...allFgData, ...data];
@@ -762,7 +767,7 @@ export default function PaperReportPage() {
       Swal.fire({
         icon: "error",
         title: "เกิดข้อผิดพลาด",
-        text: "ไม่สามารถลบรายการได้",
+        text: mapExcessLabelError(err),
       });
     }
   };
@@ -821,7 +826,7 @@ export default function PaperReportPage() {
     );
   };
 
-  const openEditManualModal = (group: DashboardOrderGroup) => {
+  const openEditManualModal = async (group: DashboardOrderGroup) => {
     // Pick MANUAL entry if exists, otherwise take the first entry (e.g. from dashboard)
     const manualEntry =
       group.entries.find((e) => e.report_type === "MANUAL") || group.entries[0];
@@ -852,8 +857,28 @@ export default function PaperReportPage() {
     setMdQty(calculatedTargetA3 > 0 ? String(calculatedTargetA3) : "");
 
     const totalGoodA3 = manualEntry.good_a3 || 0;
-    const extraGoodA3 = Math.max(0, totalGoodA3 - calculatedTargetA3);
-    setMdGoodA3(extraGoodA3 > 0 ? String(extraGoodA3) : "");
+    const { count, error: ledgerError } = await supabase
+      .from("excess_label_transactions")
+      .select("*", { count: "exact", head: true })
+      .eq(
+        manualEntry.order_id ? "order_id" : "paper_report_id",
+        manualEntry.order_id || manualEntry.id,
+      )
+      .eq("source", "reconcile_out")
+      .is("reversed_at", null);
+    if (ledgerError) {
+      closeManualModal();
+      Swal.fire("เปิดแก้ไขไม่ได้", mapExcessLabelError(ledgerError), "error");
+      return;
+    }
+
+    // เคยใช้ฉลากเกิน: หักด้วยยอดตั้งต้นที่บันทึกไว้
+    // ไม่เคยใช้: คิดแบบเดิม
+    const extraGoodA3 = Math.max(
+      0,
+      totalGoodA3 -
+        (count ? manualEntry.target_a3 || 0 : calculatedTargetA3),
+    );
 
     setMdWasteA3(manualEntry.waste_a3 ? String(manualEntry.waste_a3) : "");
     setMdWasteQty(manualEntry.waste_qty ? String(manualEntry.waste_qty) : "");
@@ -937,7 +962,46 @@ export default function PaperReportPage() {
         if (!confirm.isConfirmed) return;
       }
 
-      if (manualDeductCalc.totalA3 <= 0) {
+      // ─── ฉลากเกิน: คำนวณก่อนตรวจสต็อคกระดาษ ───
+      const excess = await loadReportExcess({
+        productId: mdProduct,
+        lot: mdLot,
+        department: mdDept,
+        orderId: editOrderId,
+        reportId: editReportId,
+      });
+      if (excess.blocked) {
+        Swal.fire(
+          "บันทึกไม่ได้",
+          "ฉลากเกินจากรายการนี้ถูกใช้ไปแล้ว หรือข้อมูลไม่สอดคล้องกัน",
+          "error",
+        );
+        return;
+      }
+      const usage = calculateExcessLabelUsage({
+        target: Number(mdTargetQty) || 0,
+        wasteQty: Number(mdWasteQty) || 0,
+        wasteA3: Number(mdWasteA3) || 0,
+        qtyPerA3: manualDeductCalc.qtyPerA3,
+        goodA3Extra: Number(mdGoodA3) || 0,
+        excessAvailable: excess.available,
+      });
+      // เกี่ยวกับฉลากเกิน (ใช้ตอนนี้ หรือเคยใช้) ต้องคำนวณ A3 ใหม่ ไม่ใช้ค่าในช่อง
+      const recalculate = usage.excessUsed > 0 || excess.hadLedger;
+      const targetA3 = recalculate ? usage.autoGoodA3 : Number(mdQty) || 0;
+      const goodA3 = targetA3 + (Number(mdGoodA3) || 0);
+      const totalA3 = goodA3 + (Number(mdWasteA3) || 0);
+      const newExcess =
+        excess.allowed && Number(mdTargetQty) > 0 && goodA3 > 0
+          ? Math.max(
+              0,
+              goodA3 * manualDeductCalc.qtyPerA3 -
+                usage.remainingTarget -
+                (Number(mdWasteQty) || 0),
+            )
+          : 0;
+
+      if (totalA3 <= 0 && usage.excessUsed === 0) {
         Swal.fire({
           title: "ไม่สามารถบันทึกได้",
           text: "กรุณาระบุจำนวนชิ้นที่สั่ง หรือกรอก A3 ดีเพิ่มเติม / A3 เสีย อย่างน้อย 1 ใบ",
@@ -1055,10 +1119,10 @@ export default function PaperReportPage() {
         });
         const currentStock = totalIn - totalOut + previousUsed;
 
-        if (manualDeductCalc.totalA3 > currentStock) {
+        if (totalA3 > currentStock) {
           Swal.fire({
             title: "กระดาษในสต็อคไม่พอ!",
-            text: `ประเภทกระดาษ ${mdPaperType} คงเหลือ ${currentStock.toLocaleString()} ใบ (ต้องการใช้ ${manualDeductCalc.totalA3.toLocaleString()} ใบ)`,
+            text: `ประเภทกระดาษ ${mdPaperType} คงเหลือ ${currentStock.toLocaleString()} ใบ (ต้องการใช้ ${totalA3.toLocaleString()} ใบ)`,
             icon: "error",
             confirmButtonText: "รับทราบ",
             confirmButtonColor: "#C8102E",
@@ -1082,7 +1146,8 @@ export default function PaperReportPage() {
 <p><strong>หน่วยงาน:</strong> ${mdDept}</p>
 <hr style="margin: 10px 0;">
 <p><strong>เป้าหมายการผลิต:</strong> ${Number(mdTargetQty).toLocaleString()} ชิ้น</p>
-<p><strong>A3 ใช้ (รวมเสีย):</strong> ${manualDeductCalc.totalA3.toLocaleString()} ใบ</p>
+<p><strong>A3 ใช้ (รวมเสีย):</strong> ${totalA3.toLocaleString()} ใบ</p>
+${usage.excessUsed > 0 ? `<div style="margin:8px 0;border:2px solid #F1C400;border-radius:10px;background:#FFF8D6;padding:10px;font-weight:700;">ไปหยิบฉลากเกินล็อตนี้ ${usage.excessUsed.toLocaleString()} ชิ้น (ในคลังมี ${excess.available.toLocaleString()}) — ตรวจวันผลิต/หมดอายุบนฉลากจริงก่อนใช้</div>` : ""}
 <p><strong>ความเร่งด่วน:</strong> ${
           mdIsUrgent
             ? `<span style="color:#C8102E;font-weight:bold;">🚨 งานด่วน (กำหนดส่ง: ${new Date(mdUrgentDueAt).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} น.)</span>`
@@ -1105,6 +1170,80 @@ export default function PaperReportPage() {
 
       if (!confirm.isConfirmed) return;
 
+      let depositQty = 0;
+      let productionDate: string | null = null;
+      let expiryDate: string | null = null;
+      if (newExcess > 0) {
+        // รายการ Manual ไม่มีวันผลิต/หมดอายุ ต้องกรอกเมื่อเป็นล็อตใหม่ในคลัง
+        const needDates = !editOrderId && !excess.hasStock;
+        const dateField = (id: string, label: string) =>
+          `<label style="display:block;min-width:0;"><span style="display:block;margin-bottom:4px;font-weight:700;color:#5F6B70;">${label} <span style="color:#C8102E;">*</span></span><input id="${id}" type="date" style="box-sizing:border-box;width:100%;height:42px;border:1px solid #CBD5E1;border-radius:8px;padding:0 10px;background:#FFFFFF;color:#101820;"></label>`;
+        const answer = await Swal.fire({
+          icon: "question",
+          title: "บันทึกฉลากเกินเข้าคลัง?",
+          html: `
+            <div style="text-align:left;font-size:13px;">
+              <p style="text-align:center;">รายการนี้มีฉลากเกินใหม่จำนวน <b style="color:#008C78;font-size:16px;">+${newExcess.toLocaleString()}</b> ชิ้น</p>
+              <p style="margin-top:6px;text-align:center;color:#5F6B70;">ต้องการรับฉลากเกินนี้เข้าคลังฉลากเกินหรือไม่?</p>
+              ${
+                needDates
+                  ? `<div style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;padding:12px;">${dateField("ex-mfg", "วันผลิต")}${dateField("ex-exp", "วันหมดอายุ")}</div>`
+                  : ""
+              }
+            </div>`,
+          showDenyButton: true,
+          showCancelButton: true,
+          confirmButtonText: "✓ รับเข้าคลัง",
+          denyButtonText: "ไม่รับเข้าคลัง",
+          cancelButtonText: "กลับไปแก้ไข",
+          confirmButtonColor: "#00B398",
+          denyButtonColor: "#75787B",
+          cancelButtonColor: "#CBD5E1",
+          returnFocus: false,
+          didOpen: () => {
+            if (!needDates) return;
+            // คำนวณวันหมดอายุจากอายุสินค้า (สูตรเดียวกับหน้าฉลากเกิน)
+            const mfg = document.getElementById("ex-mfg") as HTMLInputElement;
+            const exp = document.getElementById("ex-exp") as HTMLInputElement;
+            const product = productsList.find((p) => p.id === mdProduct);
+            const calculate = () => {
+              const result = resolveExpiryForExcessLot({
+                productionDate: mfg.value,
+                exp: product?.exp ?? null,
+                expiryOffsetDays: product?.expiry_offset_days ?? null,
+              });
+              // สินค้าที่ยังไม่ตั้งอายุ: ให้กรอกเองได้
+              if (result.status === "invalid_product") return;
+              exp.readOnly = true;
+              exp.style.background = "#F0F3F4";
+              exp.value = result.status === "ok" ? result.expiryDate : "";
+              Swal.resetValidationMessage();
+            };
+            mfg.addEventListener("input", calculate);
+          },
+          preConfirm: () => {
+            if (!needDates) return true;
+            const value = (id: string) =>
+              (document.getElementById(id) as HTMLInputElement).value;
+            const mfg = value("ex-mfg");
+            const exp = value("ex-exp");
+            if (!mfg || !exp) {
+              Swal.showValidationMessage("กรุณากรอกวันผลิตและวันหมดอายุ");
+              return false;
+            }
+            if (exp < mfg) {
+              Swal.showValidationMessage("วันหมดอายุต้องไม่ก่อนวันผลิต");
+              return false;
+            }
+            productionDate = mfg;
+            expiryDate = exp;
+            return true;
+          },
+        });
+        if (answer.isDismissed) return;
+        if (answer.isConfirmed) depositQty = newExcess;
+      }
+
       setIsSubmittingManual(true);
       const {
         data: { session },
@@ -1120,7 +1259,23 @@ export default function PaperReportPage() {
 
       let targetReportId = editOrderId || editReportId;
 
+      const applyExcess = async (reportId: string) => {
+        if (!excess.hadLedger && !usage.excessUsed && !depositQty) return;
+        const { error } = await supabase.rpc("apply_paper_report_excess", {
+          p_report_id: reportId,
+          p_product_id: mdProduct,
+          p_lot_number: mdLot,
+          p_department: mdDept,
+          p_use_qty: usage.excessUsed,
+          p_deposit_qty: depositQty,
+          p_production_date: productionDate,
+          p_expiry_date: expiryDate,
+        });
+        if (error) throw new Error(mapExcessLabelError(error));
+      };
+
       if (editReportId) {
+        await applyExcess(editReportId); // ทำก่อน: ถ้าไม่ผ่าน ข้อมูลกระดาษไม่ถูกแตะ
         const refIdsToDelete = editOrderId
           ? [editReportId, editOrderId]
           : [editReportId];
@@ -1137,8 +1292,8 @@ export default function PaperReportPage() {
             department: mdDept,
             paper_type: mdPaperType,
             target_qty: Number(mdTargetQty) || 0,
-            target_a3: Number(mdQty) || 0,
-            good_a3: manualDeductCalc.goodA3,
+            target_a3: targetA3,
+            good_a3: goodA3,
             waste_a3: Number(mdWasteA3) || 0,
             waste_qty: Number(mdWasteQty) || 0,
             waste_a3_remark: mdWasteA3Remark || null,
@@ -1168,8 +1323,8 @@ export default function PaperReportPage() {
             department: mdDept,
             paper_type: mdPaperType,
             target_qty: Number(mdTargetQty) || 0,
-            target_a3: Number(mdQty) || 0,
-            good_a3: manualDeductCalc.goodA3,
+            target_a3: targetA3,
+            good_a3: goodA3,
             waste_a3: Number(mdWasteA3) || 0,
             waste_qty: Number(mdWasteQty) || 0,
             waste_a3_remark: mdWasteA3Remark || null,
@@ -1192,9 +1347,17 @@ export default function PaperReportPage() {
           .single();
         if (reportErr) throw reportErr;
         targetReportId = newReport.id;
+        try {
+          await applyExcess(newReport.id);
+        } catch (error) {
+          await supabase.rpc("delete_paper_reports_individually", {
+            p_report_ids: [newReport.id],
+          });
+          throw error;
+        }
       }
 
-      if (Number(mdQty) > 0) {
+      if (targetA3 > 0) {
         const { error: txErr } = await supabase
           .from("paper_transactions")
           .insert({
@@ -1202,7 +1365,7 @@ export default function PaperReportPage() {
             transaction_type: "OUT",
             transaction_category: "GOOD",
             paper_type: mdPaperType,
-            qty: Number(mdQty),
+            qty: targetA3,
             created_by: userName,
             date: new Date().toLocaleDateString("en-CA", {
               timeZone: "Asia/Bangkok",
