@@ -5,6 +5,8 @@ const dashboardState = vi.hoisted(() => ({
   isPendingFilePanelOpen: false,
   orders: [] as Array<Record<string, unknown>>,
   stateCallIndex: 0,
+  emptyStringSeen: false,
+  pendingFalseSeen: false,
 }));
 
 vi.mock("react", async () => {
@@ -22,10 +24,21 @@ vi.mock("react", async () => {
       const stateIndex = dashboardState.stateCallIndex++;
       let value: unknown = initialValue;
 
-      if (stateIndex === 0) value = dashboardState.orders;
-      if (stateIndex === 5) value = "moderator";
-      if (stateIndex === 11) value = false;
-      if (stateIndex === 17) value = dashboardState.isPendingFilePanelOpen;
+      if (stateIndex === 0 && Array.isArray(initialValue)) {
+        value = dashboardState.orders;
+      }
+      if (initialValue === true) value = false;
+      if (stateIndex === 5 && initialValue === "") {
+        value = "moderator";
+      }
+      if (
+        initialValue === false &&
+        stateIndex > 16 &&
+        !dashboardState.pendingFalseSeen
+      ) {
+        dashboardState.pendingFalseSeen = true;
+        value = dashboardState.isPendingFilePanelOpen;
+      }
 
       return [value, vi.fn()];
     },
@@ -96,6 +109,8 @@ describe("Dashboard pending-file section visibility", () => {
   beforeEach(() => {
     dashboardState.isPendingFilePanelOpen = false;
     dashboardState.orders = [];
+    dashboardState.emptyStringSeen = false;
+    dashboardState.pendingFalseSeen = false;
   });
 
   it("does not render the section when there are no pending no-file orders", () => {

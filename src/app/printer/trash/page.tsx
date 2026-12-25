@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
-import Swal from 'sweetalert2';
+import { AlertTriangle, Clock, RefreshCcw, ShieldOff, Trash2, Undo } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { Trash2, Undo, RefreshCcw, Clock, AlertTriangle, ShieldOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import Swal from 'sweetalert2';
 import TrashSkeleton from './skeleton-loading-trash';
 
 interface DeletedOrder {

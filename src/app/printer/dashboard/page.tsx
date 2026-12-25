@@ -1,5 +1,14 @@
 "use client";
 
+import {
+  calculateExcessLabelUsage,
+  calculateGoodA3ExtraPrefill,
+  getExcessBoxPlan,
+  mapExcessLabelError,
+  planExcessAvailability,
+  planGoodPaperTransaction,
+  type ExcessAvailabilityLedgerRow,
+} from "@/lib/excessLabel";
 import { workingMsBetween } from "@/lib/labelCountdown";
 import {
   getLateReasonOption,
@@ -33,11 +42,10 @@ import {
   Printer,
   RefreshCw,
   Search,
-  Tags,
   Trash2,
   Undo,
   UserCircle,
-  X,
+  X
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -393,6 +401,21 @@ useEffect(() => {
     wasteQtyRemark?: string;
     wasteA3Remark?: string;
   }>({});
+  const [excessAvailabilityPlan, setExcessAvailabilityPlan] = useState<{
+    available: number;
+    productionDate: string | null;
+    expiryDate: string | null;
+    blocked: boolean;
+    blockedReason: "consumed" | "inconsistent" | null;
+  }>({
+    available: 0,
+    productionDate: null,
+    expiryDate: null,
+    blocked: false,
+    blockedReason: null,
+  });
+  const [excessAvailableWarning, setExcessAvailableWarning] =
+    useState(false);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const productMetaMapRef = useRef(productMetaMap);
@@ -1117,7 +1140,7 @@ setDue({
   };
 
   // ✅ บันทึกผลผลิต (กระดาษดี/เสีย) — เฉพาะ moderator/assistant_moderator เท่านั้น
-  const startReconcile = (order: OrderInterface) => {
+  const startReconcile = async (order: OrderInterface) => {
     if (!isAdmin) {
       AppSwal.fire({
         icon: "error",
@@ -1175,30 +1198,156 @@ setDue({
     }
 
     setReconcileErrors({});
-    setReconcilingOrder(order);
+    setExcessAvailabilityPlan({
+      available: 0,
+      productionDate: null,
+      expiryDate: null,
+      blocked: false,
+      blockedReason: null,
+    });
+    setExcessAvailableWarning(false);
+
+       let availableAfterReverse = 0;
+    let stockProductionDate: string | null = null;
+    let stockExpiryDate: string | null = null;
+    let blocked = false;
+    let blockedReason: "consumed" | "inconsistent" | null = null;
+    try {
+      // ✅ เช็คสิทธิ์แผนกก่อน ให้ตรงกับ logic ใน SQL deduct_excess_label_stock
+      const { data: deptAllowed, error: deptError } = await supabase.rpc(
+        "excess_label_department_allowed",
+        { p_department_value: order.created_by_department || "" },
+      );
+
+      if (deptError) {
+        availableAfterReverse = 0;
+        setExcessAvailableWarning(true);
+      } else if (!deptAllowed) {
+        availableAfterReverse = 0;
+        stockProductionDate = null;
+        stockExpiryDate = null;
+        blocked = false;
+        blockedReason = null;
+        setExcessAvailableWarning(false);
+      } else {
+        const orderLot = String(order.lot_number || "").trim();
+        const orderKey = {
+          product_id: order.product_id,
+          lot_number: orderLot,
+        };
+
+        const [
+          { data: orderStockRow, error: orderStockError },
+          { data: ledgerRows, error: ledgerError },
+        ] = await Promise.all([
+          supabase
+            .from("excess_label_stock")
+            .select("quantity,production_date,expiry_date")
+            .eq("product_id", orderKey.product_id)
+            .eq("lot_number", orderLot)
+            .is("deleted_at", null)
+            .maybeSingle(),
+          supabase
+            .from("excess_label_transactions")
+            .select(
+              "source,change_qty,reversed_at,product_id,lot_number,production_date,expiry_date",
+            )
+            .eq("order_id", order.id),
+        ]);
+
+        if (!orderStockError && !ledgerError) {
+          stockProductionDate = orderStockRow?.production_date
+            ? String(orderStockRow.production_date).slice(0, 10)
+            : null;
+          stockExpiryDate = orderStockRow?.expiry_date
+            ? String(orderStockRow.expiry_date).slice(0, 10)
+            : null;
+          const activeLedgerRows =
+            ((ledgerRows || []) as ExcessAvailabilityLedgerRow[]);
+          const uniqueLedgerKeys = new Map(
+            activeLedgerRows
+              .filter(
+                (row) =>
+                  (row.source === "reconcile_in" ||
+                    row.source === "reconcile_out") &&
+                  row.reversed_at == null &&
+                  Number(row.change_qty) !== 0,
+              )
+              .map((row) => [
+                `${row.product_id}\u0000${String(row.lot_number || "").trim()}`,
+                row,
+              ]),
+          );
+
+          let ledgerBucketQty: number | null = null;
+          if (uniqueLedgerKeys.size === 1) {
+            const ledgerKeyRow = uniqueLedgerKeys.values().next().value as
+              | ExcessAvailabilityLedgerRow
+              | undefined;
+            if (
+              ledgerKeyRow &&
+              (ledgerKeyRow.product_id !== orderKey.product_id ||
+                String(ledgerKeyRow.lot_number || "").trim() !== orderKey.lot_number)
+            ) {
+              const { data: ledgerStockRow, error: ledgerStockError } =
+                await supabase
+                  .from("excess_label_stock")
+                  .select("quantity,production_date,expiry_date")
+                  .eq("product_id", ledgerKeyRow.product_id)
+                  .eq("lot_number", String(ledgerKeyRow.lot_number || "").trim())
+                  .is("deleted_at", null)
+                  .maybeSingle();
+              if (!ledgerStockError) {
+                ledgerBucketQty = ledgerStockRow?.quantity ?? null;
+              }
+            }
+          }
+
+          const plan = planExcessAvailability({
+            orderKey,
+            orderBucketQty: orderStockRow?.quantity ?? null,
+            ledgerRows: activeLedgerRows,
+            ledgerBucketQty,
+          });
+          availableAfterReverse = plan.availableForOrder;
+          blocked = plan.blocked;
+          blockedReason = plan.blockedReason;
+          setExcessAvailableWarning(false);
+        } else {
+          availableAfterReverse = 0;
+          setExcessAvailableWarning(true);
+        }
+      }
+    } catch {
+      availableAfterReverse = 0;
+      setExcessAvailableWarning(true);
+    }
+    setExcessAvailabilityPlan({
+      available: availableAfterReverse,
+      productionDate: stockProductionDate,
+      expiryDate: stockExpiryDate,
+      blocked,
+      blockedReason,
+    });
 
     const qtyPerA3 = meta.qtyPerA3;
     const target = order.quantity || 0;
     const wasteQty = order.waste_qty || 0;
-
-    const baseSheetsForTarget = target > 0 ? Math.ceil(target / qtyPerA3) : 0;
-
-    const naturalTotal = baseSheetsForTarget * qtyPerA3;
-    const naturalExcess = target > 0 ? naturalTotal - target : 0;
-
-    const extraSheetsForWaste =
-      wasteQty > naturalExcess
-        ? Math.ceil((wasteQty - naturalExcess) / qtyPerA3)
-        : 0;
-
-    const autoGoodA3 = baseSheetsForTarget + extraSheetsForWaste;
-
-    const existingGoodA3Extra =
-      order.good_a3 != null ? Math.max(0, order.good_a3 - autoGoodA3) : 0;
+    const wasteA3 = order.waste_a3 || 0;
+    const existingGoodA3Extra = calculateGoodA3ExtraPrefill(
+      order.good_a3,
+      {
+      target,
+      wasteQty,
+      wasteA3,
+      qtyPerA3,
+      excessAvailable: availableAfterReverse,
+      },
+    );
 
     const initial = {
       wasteQty: order.waste_qty ? String(order.waste_qty) : "",
-      wasteA3: order.waste_a3 ? String(order.waste_a3) : "",
+      wasteA3: wasteA3 ? String(wasteA3) : "",
       wasteQtyRemark: order.waste_qty_remark || "",
       wasteA3Remark: order.waste_a3_remark || "",
       goodA3Extra: existingGoodA3Extra > 0 ? String(existingGoodA3Extra) : "",
@@ -1206,6 +1355,7 @@ setDue({
 
     setReconcileForm(initial);
     setInitialReconcileForm(initial);
+    setReconcilingOrder(order);
   };
 
   const reconcileCalculation = useMemo(() => {
@@ -1227,22 +1377,38 @@ setDue({
     const wasteQty = parseInt(reconcileForm.wasteQty, 10) || 0;
     const wasteA3 = parseInt(reconcileForm.wasteA3, 10) || 0;
     const goodA3Extra = parseInt(reconcileForm.goodA3Extra, 10) || 0;
-
-    const baseSheetsForTarget = target > 0 ? Math.ceil(target / qtyPerA3) : 0;
-
-    const naturalTotal = baseSheetsForTarget * qtyPerA3;
-    const naturalExcess = target > 0 ? naturalTotal - target : 0;
-
-    const extraSheetsForWaste =
-      wasteQty > naturalExcess
-        ? Math.ceil((wasteQty - naturalExcess) / qtyPerA3)
-        : 0;
-
-    const autoGoodA3 = baseSheetsForTarget + extraSheetsForWaste;
-    const goodA3 = autoGoodA3 + goodA3Extra;
-    const sheetsNeeded = goodA3 + wasteA3;
-    const totalPrinted = goodA3 * qtyPerA3;
-    const excessQty = Math.max(0, totalPrinted - target - wasteQty);
+    const usage = calculateExcessLabelUsage({
+      target,
+      wasteQty,
+      wasteA3,
+      qtyPerA3,
+      goodA3Extra,
+      excessAvailable: excessAvailabilityPlan.available,
+    });
+    const orderProductionDate = String(
+      reconcilingOrder.production_date || "",
+    ).slice(0, 10);
+    const orderExpiryDate = String(reconcilingOrder.expiry_date || "").slice(
+      0,
+      10,
+    );
+    const datesDiffer =
+      (Boolean(excessAvailabilityPlan.productionDate) &&
+        Boolean(orderProductionDate) &&
+        excessAvailabilityPlan.productionDate !== orderProductionDate) ||
+      (Boolean(excessAvailabilityPlan.expiryDate) &&
+        Boolean(orderExpiryDate) &&
+        excessAvailabilityPlan.expiryDate !== orderExpiryDate);
+    const excessBoxPlan = getExcessBoxPlan({
+      excessUsed: usage.excessUsed,
+      remainingTarget: usage.remainingTarget,
+      excessAvailable: excessAvailabilityPlan.available,
+      excessQty: usage.excessQty,
+      wasteA3,
+      wasteQty,
+      sheetsNeeded: usage.sheetsNeeded,
+      datesDiffer,
+    });
 
     return {
       paperType: meta.paperType,
@@ -1250,13 +1416,26 @@ setDue({
       target,
       wasteQty,
       wasteA3,
-      goodA3,
-      autoGoodA3,
-      sheetsNeeded,
-      totalPrinted,
-      excessQty,
+      goodA3: usage.goodA3,
+      autoGoodA3: usage.autoGoodA3,
+      sheetsNeeded: usage.sheetsNeeded,
+      totalPrinted: usage.totalPrinted,
+      excessQty: usage.excessQty,
+      excessAvailable: excessAvailabilityPlan.available,
+      excessUsed: usage.excessUsed,
+      remainingTarget: usage.remainingTarget,
+      excessStockProductionDate: excessAvailabilityPlan.productionDate,
+      excessStockExpiryDate: excessAvailabilityPlan.expiryDate,
+      excessBoxPlan,
+      excessBlocked: excessAvailabilityPlan.blocked,
+      excessBlockedReason: excessAvailabilityPlan.blockedReason,
     };
-  }, [reconcilingOrder, reconcileForm, productMetaMap]);
+  }, [
+    reconcilingOrder,
+    reconcileForm,
+    productMetaMap,
+    excessAvailabilityPlan,
+  ]);
 
   const submitReconcile = async (e?: React.MouseEvent<HTMLButtonElement>) => {
     // 🟢 ดัก Event ป้องกันไม่ให้การคลิกทะลุไปถึง Modal ข้างหลัง
@@ -1385,13 +1564,49 @@ setDue({
       title: "ยืนยันบันทึกผลผลิต?",
       html: `
                 <div style="text-align:left; font-size:13px;">
-                    <p>สินค้า: <b>${reconcilingOrder.product_name}</b></p>
-                    <p>ล็อต: <b>${reconcilingOrder.lot_number}</b></p>
-                    <p style="margin-top:6px; border-top:1px solid #e5e7eb; padding-top:6px;">ประเภทกระดาษ: <b>${reconcileCalculation.paperType}</b></p>
-                    <p>กระดาษดี: <b>${reconcileCalculation.goodA3}</b> ใบ</p>
-                    ${reconcileCalculation.wasteA3 > 0 ? `<p>กระดาษเสีย: <b>${reconcileCalculation.wasteA3}</b> ใบ</p>` : ""}
-                    ${reconcileCalculation.wasteQty > 0 ? `<p>ชิ้นเสีย: <b>${reconcileCalculation.wasteQty}</b> ชิ้น</p>` : ""}
-                    <p style="margin-top:6px; border-top:1px solid #e5e7eb; padding-top:6px;">รวมตัดสต็อค: <b>${reconcileCalculation.sheetsNeeded}</b> ใบ</p>
+                    <div style="padding-bottom:6px;">
+                      <div><b>สินค้า</b>: ${reconcilingOrder.product_name}</div>
+                      <div><b>ล็อต</b>: ${reconcilingOrder.lot_number?.trim() || "-"}</div>
+                      <div><b>วันผลิต</b>: ${formatCalendarDateForSummary(reconcilingOrder.production_date)} <b>วันหมดอายุ</b>: ${formatCalendarDateForSummary(reconcilingOrder.expiry_date)}</div>
+                    </div>
+                    ${(excessAvailableWarning || reconcileCalculation.excessBlocked || reconcileCalculation.excessBoxPlan.showStockSummary) ? `
+                    <div style="margin:8px 0;">
+                      <div style="margin-bottom:6px;font-size:15px;font-weight:800;color:#A88700;">ฉลากเกิน</div>
+                      ${excessAvailableWarning ? `<div style="margin-bottom:6px;border:1px solid #F1C400;border-radius:8px;padding:7px;background:#FFF8D6;color:#A88700;">ไม่สามารถดึงยอดฉลากเกินล่าสุดได้ ระบบใช้ 0 ชิ้นในการคำนวณ กรุณาตรวจสอบอีกครั้ง</div>` : ""}
+                      ${reconcileCalculation.excessBlocked ? `<div style="margin-bottom:6px;border:1px solid #C8102E;border-radius:8px;background:#FCEAEC;padding:7px;color:#C8102E;font-weight:700;">${reconcileCalculation.excessBlockedReason === "inconsistent" ? "ข้อมูลฉลากเกินของออเดอร์นี้ไม่สอดคล้องกัน กรุณาติดต่อผู้ดูแลระบบ" : "ไม่สามารถยกเลิก/แก้ไขได้ เพราะฉลากเกินจากรายการนี้ถูกใช้ไปแล้วบางส่วน"}</div>` : ""}
+                      ${reconcileCalculation.excessBoxPlan.showDateWarning ? `<div style="margin-bottom:6px;border:1px solid #F1C400;border-radius:8px;padding:7px;background:#FFF8D6;color:#A88700;">วันที่ฉลากในคลังต่างจากออเดอร์: คลัง ผลิต ${formatCalendarDateForSummary(reconcileCalculation.excessStockProductionDate || "")} หมดอายุ ${formatCalendarDateForSummary(reconcileCalculation.excessStockExpiryDate || "")} / ออเดอร์ ผลิต ${formatCalendarDateForSummary(reconcilingOrder.production_date)} หมดอายุ ${formatCalendarDateForSummary(reconcilingOrder.expiry_date)} — ตรวจฉลากจริงก่อนใช้</div>` : ""}
+                      ${reconcileCalculation.excessBoxPlan.showUseBlock ? `<div style="margin-bottom:8px;border:2px solid #F1C400;border-radius:12px;background:#FFF8D6;padding:12px;color:#A88700;">
+                        <div style="display:flex;align-items:center;gap:10px;">
+                          <span style="font-size:30px;line-height:1;">🏷️</span>
+                          <div>
+                            <div style="font-size:14px;font-weight:800;">หยิบฉลากเกินมาใช้</div>
+                            <div style="display:flex;align-items:baseline;gap:7px;font-size:36px;font-weight:900;line-height:1.1;"><span>${reconcileCalculation.excessUsed}</span><span style="font-size:15px;">ชิ้น</span></div>
+                          </div>
+                        </div>
+                        <div style="display:inline-block;margin-top:8px;border:1px solid #F1C400;border-radius:999px;background:#FFFFFF;padding:5px 8px;font-size:11px;font-weight:700;">ล็อต ${reconcilingOrder.lot_number?.trim() || "-"} · ผลิต ${formatCalendarDateForSummary(reconcileCalculation.excessStockProductionDate || reconcilingOrder.production_date)} · หมดอายุ ${formatCalendarDateForSummary(reconcileCalculation.excessStockExpiryDate || reconcilingOrder.expiry_date)}</div>
+                        <div style="margin-top:7px;font-weight:700;">ไปหยิบฉลากเกินล็อตนี้ ${reconcileCalculation.excessUsed} ชิ้นจากที่เก็บ</div>
+                        ${reconcilingOrder.good_a3 != null ? `<div style="margin-top:7px;border:1px solid #F1C400;border-radius:8px;background:#FFF8D6;padding:7px;color:#A88700;font-size:11px;">ออเดอร์นี้เคยบันทึกไว้แล้ว ยอดนี้เป็นยอดรวมของออเดอร์ ถ้าหยิบฉลากเกินไปแล้วไม่ต้องหยิบเพิ่ม</div>` : ""}
+                        ${reconcileCalculation.remainingTarget > 0 ? `<div style="margin-top:5px;">ส่วนที่เหลือ ${reconcileCalculation.remainingTarget} ชิ้น ผลิตใหม่ (ตัดกระดาษ ${reconcileCalculation.sheetsNeeded} แผ่น)</div>` : ""}
+                        ${reconcileCalculation.excessBoxPlan.fullyCovered ? `<div style="margin-top:8px;border:1px solid #00B398;border-radius:8px;background:#E6F8F4;padding:8px;color:#008C78;font-weight:800;">ฉลากเกินพอสำหรับยอดสั่งทั้งหมด ไม่ต้องตัดกระดาษสำหรับยอดสั่ง</div>` : ""}
+                      </div>` : ""}
+                      ${reconcileCalculation.excessBoxPlan.showStockSummary ? `<div style="border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;padding:10px;color:#334155;">
+                        <div style="margin-bottom:6px;font-size:13px;font-weight:800;color:#64748B;">สรุปยอดคลังฉลากเกิน</div>
+                        ${!reconcileCalculation.excessBoxPlan.showUseBlock && reconcileCalculation.excessQty > 0 ? `<div style="margin-bottom:6px;border:1px solid #CBD5E1;border-radius:999px;background:#FFFFFF;padding:5px 8px;font-size:11px;font-weight:700;">ล็อต ${reconcilingOrder.lot_number?.trim() || "-"} · ผลิต ${formatCalendarDateForSummary(reconcileCalculation.excessStockProductionDate || reconcilingOrder.production_date)} · หมดอายุ ${formatCalendarDateForSummary(reconcileCalculation.excessStockExpiryDate || reconcilingOrder.expiry_date)}</div>` : ""}
+                        <div style="display:flex;justify-content:space-between;gap:10px;"><span style="color:#64748B;">คงเหลือในคลังก่อนบันทึก</span><b>${reconcileCalculation.excessAvailable} ชิ้น</b></div>
+                        ${reconcileCalculation.excessQty > 0 ? `<div style="display:flex;justify-content:space-between;gap:10px;margin-top:5px;color:#008C78;"><span>ฉลากเกินใหม่เข้าคลัง</span><b>+${reconcileCalculation.excessQty} ชิ้น</b></div>` : ""}
+                        ${(reconcileCalculation.excessAvailable > 0 || reconcileCalculation.excessQty > 0) ? `<div style="display:flex;justify-content:space-between;gap:10px;margin-top:5px;border-top:1px solid #CBD5E1;padding-top:6px;"><span style="color:#64748B;">คงเหลือหลังบันทึก</span><b>${reconcileCalculation.excessAvailable - reconcileCalculation.excessUsed + reconcileCalculation.excessQty} ชิ้น</b></div>` : ""}
+                      </div>` : ""}
+                    </div>
+                    ` : ""}
+                    ${reconcileCalculation.excessBoxPlan.showPaperBox ? `<div style="margin-top:8px;border:1px solid #00B398;border-radius:10px;background:#E6F8F4;padding:10px;color:#334155;">
+                      <b style="color:#008C78;">กระดาษ</b>
+                      <div>ประเภทกระดาษ: <b>${reconcileCalculation.paperType}</b></div>
+                      <div>กระดาษดี: <b>${reconcileCalculation.goodA3}</b> ใบ</div>
+                      ${reconcileCalculation.wasteA3 > 0 ? `<div>กระดาษเสีย: <b style="color:#C8102E;">${reconcileCalculation.wasteA3}</b> ใบ</div>` : ""}
+                      ${reconcileCalculation.wasteQty > 0 ? `<div>ชิ้นเสีย: <b style="color:#C8102E;">${reconcileCalculation.wasteQty}</b> ชิ้น</div>` : ""}
+                      <div>ยอดสั่ง: <b>${reconcileCalculation.target}</b> ชิ้น · ผลิตใหม่: <b>${reconcileCalculation.remainingTarget}</b> ชิ้น</div>
+                      <div style="border-top:1px solid #CBD5E1;margin-top:6px;padding-top:6px;font-weight:700;">รวมตัดสต็อค: <b>${reconcileCalculation.sheetsNeeded}</b> ใบ</div>
+                    </div>` : ""}
                 </div>
             `,
       showCancelButton: true,
@@ -1405,34 +1620,161 @@ setDue({
     if (!confirmResult.isConfirmed) return;
 
     setIsSubmittingReconcile(true);
+    let ledgerTouched = false;
     try {
       const entryId = reconcilingOrder.id;
       const editorName = getCurrentUserIdentifier();
 
+      const { error: reverseError } = await supabase.rpc(
+        "reverse_excess_label_for_order",
+        { p_order_id: entryId },
+      );
+      if (reverseError) throw reverseError;
+      ledgerTouched = true;
+
+      const latestLot = String(reconcilingOrder.lot_number || "").trim();
+      const { data: latestStock, error: stockError } = await supabase
+        .from("excess_label_stock")
+        .select("quantity,production_date,expiry_date")
+        .eq("product_id", reconcilingOrder.product_id)
+        .eq("lot_number", latestLot)
+        .is("deleted_at", null)
+        .maybeSingle();
+      if (stockError) throw stockError;
+
+      const excessAvailableAfterDeduct =
+        latestStock?.quantity ?? 0;
+      const plannedUsage = calculateExcessLabelUsage({
+        target: reconcilingOrder.quantity || 0,
+        wasteQty: reconcileCalculation.wasteQty,
+        wasteA3: reconcileCalculation.wasteA3,
+        qtyPerA3: reconcileCalculation.qtyPerA3,
+        goodA3Extra:
+          parseInt(reconcileForm.goodA3Extra, 10) || 0,
+        excessAvailable: excessAvailableAfterDeduct,
+      });
+      const { data: actualExcessUsed, error: deductError } =
+        await supabase.rpc("deduct_excess_label_stock", {
+          p_order_id: entryId,
+          p_requested_qty: plannedUsage.excessUsed,
+        });
+      if (deductError) throw deductError;
+
+      const usedQty = Math.max(0, Number(actualExcessUsed) || 0);
+      const targetQty = reconcilingOrder.quantity || 0;
+      const isFullyCovered =
+        usedQty >= targetQty &&
+        reconcileCalculation.wasteQty === 0 &&
+        reconcileCalculation.wasteA3 === 0 &&
+        (parseInt(reconcileForm.goodA3Extra, 10) || 0) === 0;
+
+      const finalUsage = isFullyCovered
+        ? {
+            target: targetQty,
+            wasteQty: 0,
+            wasteA3: 0,
+            goodA3: 0,
+            autoGoodA3: 0,
+            sheetsNeeded: 0,
+            totalPrinted: 0,
+            excessQty: 0,
+            excessUsed: usedQty,
+            remainingTarget: 0,
+          }
+        : calculateExcessLabelUsage({
+            target: targetQty,
+            wasteQty: reconcileCalculation.wasteQty,
+            wasteA3: reconcileCalculation.wasteA3,
+            qtyPerA3: reconcileCalculation.qtyPerA3,
+            goodA3Extra: parseInt(reconcileForm.goodA3Extra, 10) || 0,
+            excessAvailable: usedQty,
+          });
+
+      if (finalUsage.excessQty > 0 && finalUsage.sheetsNeeded > 0) {
+        const { error: depositError } = await supabase.rpc(
+          "deposit_excess_label_stock",
+          {
+            p_order_id: entryId,
+            p_qty: finalUsage.excessQty,
+          },
+        );
+        if (depositError) throw depositError;
+      }
+
+      const finalCalc = {
+        ...reconcileCalculation,
+        target: finalUsage.target,
+        wasteQty: finalUsage.wasteQty,
+        wasteA3: finalUsage.wasteA3,
+        goodA3: finalUsage.goodA3,
+        autoGoodA3: finalUsage.autoGoodA3,
+        sheetsNeeded: finalUsage.sheetsNeeded,
+        totalPrinted: finalUsage.totalPrinted,
+        excessQty: finalUsage.excessQty,
+        excessAvailable: excessAvailableAfterDeduct,
+        excessUsed: finalUsage.excessUsed,
+        remainingTarget: finalUsage.remainingTarget,
+      };
+
+      const { data: finalPaperTx, error: finalPaperTxError } =
+        await supabase
+          .from("paper_transactions")
+          .select("transaction_type, qty")
+          .eq("paper_type", finalCalc.paperType);
+      if (finalPaperTxError) throw finalPaperTxError;
+
+      const finalPaperBalance = (finalPaperTx || []).reduce(
+        (acc, transaction) =>
+          acc +
+          (transaction.transaction_type === "IN"
+            ? transaction.qty
+            : -transaction.qty),
+        0,
+      );
+      const finalOldSheetsUsed =
+        (reconcilingOrder.good_a3 || 0) +
+        (reconcilingOrder.waste_a3 || 0);
+      const finalPreviousPaperType =
+        reconcilingOrder.paper_type?.trim() || "";
+      const finalIsSamePaperType =
+        finalPreviousPaperType === finalCalc.paperType.trim();
+      const finalRequiredFromStock = finalIsSamePaperType
+        ? Math.max(
+            0,
+            finalCalc.sheetsNeeded - finalOldSheetsUsed,
+          )
+        : finalCalc.sheetsNeeded;
+
+      if (finalRequiredFromStock > finalPaperBalance) {
+        throw new Error(
+          `สต็อคกระดาษไม่พอ (ต้องการ ${finalRequiredFromStock} ใบ คงเหลือ ${finalPaperBalance} ใบ)`,
+        );
+      }
+
       const { error: updateErr } = await supabase
         .from("orders")
         .update({
-          paper_type: reconcileCalculation.paperType,
-          good_a3: reconcileCalculation.goodA3,
+          paper_type: finalCalc.paperType,
+          good_a3: finalCalc.goodA3,
           waste_qty:
-            reconcileCalculation.wasteQty > 0
-              ? reconcileCalculation.wasteQty
+            finalCalc.wasteQty > 0
+              ? finalCalc.wasteQty
               : null,
           waste_qty_remark: reconcileForm.wasteQtyRemark || null,
           waste_a3:
-            reconcileCalculation.wasteA3 > 0
-              ? reconcileCalculation.wasteA3
+            finalCalc.wasteA3 > 0
+              ? finalCalc.wasteA3
               : null,
           waste_a3_remark: reconcileForm.wasteA3Remark || null,
           reconciled_by: editorName,
           reconciled_at: new Date().toISOString(),
-          qty_per_a3_used: reconcileCalculation.qtyPerA3,
+          qty_per_a3_used: finalCalc.qtyPerA3,
         })
         .eq("id", entryId);
 
       if (updateErr) throw updateErr;
 
-      const { data: existingGoodTx } = await supabase
+      const { data: existingGoodTx, error: existingGoodTxErr } = await supabase
         .from("paper_transactions")
         .select("id")
         .eq("reference_id", entryId)
@@ -1441,27 +1783,39 @@ setDue({
         .limit(1)
         .maybeSingle();
 
-      if (existingGoodTx) {
+      if (existingGoodTxErr)
+        throw new Error(
+          `ตรวจสอบรายการกระดาษดีเดิมไม่สำเร็จ: ${existingGoodTxErr.message}`,
+        );
+
+      const goodTxPlan = planGoodPaperTransaction(
+        finalCalc.goodA3,
+        Boolean(existingGoodTx),
+      );
+
+      if (goodTxPlan === "update") {
+        if (!existingGoodTx)
+          throw new Error("ไม่พบรายการกระดาษดีเดิมที่ต้องปรับปรุง");
         const { error: goodTxErr } = await supabase
           .from("paper_transactions")
           .update({
-            paper_type: reconcileCalculation.paperType,
-            qty: reconcileCalculation.goodA3,
+            paper_type: finalCalc.paperType,
+            qty: finalCalc.goodA3,
             transaction_category: "GOOD",
             description: `คำสั่งพิมพ์ ล็อต ${reconcilingOrder.lot_number} (กระดาษดี)`,
           })
           .eq("id", existingGoodTx.id);
         if (goodTxErr)
           throw new Error(`ตัดสต็อคกระดาษดีไม่สำเร็จ: ${goodTxErr.message}`);
-      } else {
+      } else if (goodTxPlan === "insert") {
         const { error: goodTxErr } = await supabase
           .from("paper_transactions")
           .insert({
             reference_id: entryId,
             transaction_type: "OUT",
             transaction_category: "GOOD",
-            paper_type: reconcileCalculation.paperType,
-            qty: reconcileCalculation.goodA3,
+            paper_type: finalCalc.paperType,
+            qty: finalCalc.goodA3,
             date: new Date().toLocaleDateString("en-CA", {
               timeZone: "Asia/Bangkok",
             }),
@@ -1470,9 +1824,20 @@ setDue({
           });
         if (goodTxErr)
           throw new Error(`ตัดสต็อคกระดาษดีไม่สำเร็จ: ${goodTxErr.message}`);
+      } else if (goodTxPlan === "delete") {
+        const { error: clearGoodErr } = await supabase
+          .from("paper_transactions")
+          .delete()
+          .eq("reference_id", entryId)
+          .eq("transaction_type", "OUT")
+          .or("transaction_category.eq.GOOD,transaction_category.is.null");
+        if (clearGoodErr)
+          throw new Error(
+            `ล้างรายการกระดาษดีเดิมไม่สำเร็จ: ${clearGoodErr.message}`,
+          );
       }
 
-      if (reconcileCalculation.wasteA3 > 0) {
+      if (finalCalc.wasteA3 > 0) {
         const { data: existingWasteTx } = await supabase
           .from("paper_transactions")
           .select("id")
@@ -1485,8 +1850,8 @@ setDue({
           const { error: wasteTxErr } = await supabase
             .from("paper_transactions")
             .update({
-              paper_type: reconcileCalculation.paperType,
-              qty: reconcileCalculation.wasteA3,
+                paper_type: finalCalc.paperType,
+                qty: finalCalc.wasteA3,
               description: `คำสั่งพิมพ์ ล็อต ${reconcilingOrder.lot_number} (กระดาษเสีย)`,
             })
             .eq("id", existingWasteTx.id);
@@ -1501,8 +1866,8 @@ setDue({
               reference_id: entryId,
               transaction_type: "OUT",
               transaction_category: "WASTE",
-              paper_type: reconcileCalculation.paperType,
-              qty: reconcileCalculation.wasteA3,
+              paper_type: finalCalc.paperType,
+              qty: finalCalc.wasteA3,
               date: new Date().toLocaleDateString("en-CA", {
                 timeZone: "Asia/Bangkok",
               }),
@@ -1547,16 +1912,16 @@ setDue({
           .update({
             target_qty: reconcilingOrder.quantity || 0,
             target_a3: reconcilingOrder.target_a3 || 0,
-            good_a3: reconcileCalculation.goodA3,
-            waste_a3: reconcileCalculation.wasteA3,
-            waste_qty: reconcileCalculation.wasteQty,
+            good_a3: finalCalc.goodA3,
+            waste_a3: finalCalc.wasteA3,
+            waste_qty: finalCalc.wasteQty,
             waste_a3_remark: reconcileForm.wasteA3Remark.trim() || null,
             waste_qty_remark: reconcileForm.wasteQtyRemark.trim() || null,
-            paper_type: reconcileCalculation.paperType,
+            paper_type: finalCalc.paperType,
             product_id: reconcilingOrder.product_id,
             department: reconcilingOrder.created_by_department,
             lot_number: reconcilingOrder.lot_number,
-            qty_per_a3_used: reconcileCalculation.qtyPerA3,
+            qty_per_a3_used: finalCalc.qtyPerA3,
           })
           .eq("id", existingReport.id);
 
@@ -1574,17 +1939,17 @@ setDue({
             lot_number: reconcilingOrder.lot_number,
             product_id: reconcilingOrder.product_id,
             department: reconcilingOrder.created_by_department,
-            paper_type: reconcileCalculation.paperType,
+            paper_type: finalCalc.paperType,
             target_qty: reconcilingOrder.quantity || 0,
             target_a3: reconcilingOrder.target_a3 || 0,
-            good_a3: reconcileCalculation.goodA3,
-            waste_a3: reconcileCalculation.wasteA3,
-            waste_qty: reconcileCalculation.wasteQty,
+            good_a3: finalCalc.goodA3,
+            waste_a3: finalCalc.wasteA3,
+            waste_qty: finalCalc.wasteQty,
             waste_a3_remark: reconcileForm.wasteA3Remark.trim() || null,
             waste_qty_remark: reconcileForm.wasteQtyRemark.trim() || null,
             created_by: editorName,
             created_at: new Date().toISOString(),
-            qty_per_a3_used: reconcileCalculation.qtyPerA3,
+            qty_per_a3_used: finalCalc.qtyPerA3,
           });
 
         if (reportInsertErr) {
@@ -1600,21 +1965,21 @@ setDue({
           o.id === entryId
             ? {
                 ...o,
-                paper_type: reconcileCalculation.paperType,
-                good_a3: reconcileCalculation.goodA3,
+                paper_type: finalCalc.paperType,
+                good_a3: finalCalc.goodA3,
                 waste_qty:
-                  reconcileCalculation.wasteQty > 0
-                    ? reconcileCalculation.wasteQty
+                  finalCalc.wasteQty > 0
+                    ? finalCalc.wasteQty
                     : undefined,
                 waste_qty_remark: reconcileForm.wasteQtyRemark || undefined,
                 waste_a3:
-                  reconcileCalculation.wasteA3 > 0
-                    ? reconcileCalculation.wasteA3
+                  finalCalc.wasteA3 > 0
+                    ? finalCalc.wasteA3
                     : undefined,
                 waste_a3_remark: reconcileForm.wasteA3Remark || undefined,
                 reconciled_by: editorName,
                 reconciled_at: new Date().toISOString(),
-                qty_per_a3_used: reconcileCalculation.qtyPerA3,
+                qty_per_a3_used: finalCalc.qtyPerA3,
               }
             : o,
         ),
@@ -1625,21 +1990,21 @@ setDue({
         prev
           ? {
               ...prev,
-              paper_type: reconcileCalculation.paperType,
-              good_a3: reconcileCalculation.goodA3,
+              paper_type: finalCalc.paperType,
+              good_a3: finalCalc.goodA3,
               waste_qty:
-                reconcileCalculation.wasteQty > 0
-                  ? reconcileCalculation.wasteQty
+                finalCalc.wasteQty > 0
+                  ? finalCalc.wasteQty
                   : undefined,
               waste_qty_remark: reconcileForm.wasteQtyRemark || undefined,
               waste_a3:
-                reconcileCalculation.wasteA3 > 0
-                  ? reconcileCalculation.wasteA3
+                finalCalc.wasteA3 > 0
+                  ? finalCalc.wasteA3
                   : undefined,
               waste_a3_remark: reconcileForm.wasteA3Remark || undefined,
               reconciled_by: editorName,
               reconciled_at: new Date().toISOString(),
-              qty_per_a3_used: reconcileCalculation.qtyPerA3,
+              qty_per_a3_used: finalCalc.qtyPerA3,
             }
           : null,
       );
@@ -1661,10 +2026,29 @@ setDue({
       });
       setReconcilingOrder(null);
     } catch (error) {
+      if (ledgerTouched && reconcilingOrder) {
+        try {
+          const { error: rollbackError } = await supabase.rpc(
+            "reverse_excess_label_for_order",
+            {
+            p_order_id: reconcilingOrder.id,
+            },
+          );
+          if (rollbackError) {
+            // Best-effort only.
+          }
+        } catch {
+          // Best-effort rollback only; the original mapped error is still shown.
+        }
+      }
+      const mappedMessage = mapExcessLabelError(error);
       await AppSwal.fire({
         icon: "error",
         title: "บันทึกไม่สำเร็จ",
-        text: (error as Error).message || "กรุณาลองใหม่อีกครั้ง",
+        text:
+          ledgerTouched
+            ? `${mappedMessage} รายการนี้อาจต้องตรวจสอบความถูกต้องอีกครั้ง`
+            : mappedMessage,
         returnFocus: false,
       });
     } finally {
@@ -1704,7 +2088,11 @@ setDue({
                     <p>สินค้า: <b>${order.product_name}</b></p>
                     <p>ล็อต: <b>${order.lot_number}</b></p>
                     <p style="margin-top:6px; border-top:1px solid #e5e7eb; padding-top:6px;">
-                        กระดาษ <b>${totalSheets}</b> ใบ (ประเภท <b>${order.paper_type || "-"}</b>) จะถูกคืนเข้าสต็อค
+                        ${
+                          totalSheets > 0
+                            ? `กระดาษ <b>${totalSheets}</b> ใบ (ประเภท <b>${order.paper_type || "-"}</b>) จะถูกคืนเข้าสต็อค`
+                            : "ไม่มีรายการกระดาษที่ต้องคืนเข้าสต็อค"
+                        }
                     </p>
                                         ${ratioWarningHtml}
                     <p style="margin-top:4px; color:#C8102E;">รายการตัดสต็อคเดิมของคำสั่งนี้จะถูกลบทั้งหมด</p>
@@ -1720,6 +2108,12 @@ setDue({
     if (!result.isConfirmed) return;
 
     try {
+      const { error: reverseError } = await supabase.rpc(
+        "reverse_excess_label_for_order",
+        { p_order_id: order.id },
+      );
+      if (reverseError) throw reverseError;
+
       const { error: txErr } = await supabase
         .from("paper_transactions")
         .delete()
@@ -1778,7 +2172,7 @@ setDue({
       AppSwal.fire({
         icon: "error",
         title: "ยกเลิกไม่สำเร็จ",
-        text: (error as Error).message || "กรุณาลองใหม่อีกครั้ง",
+        text: mapExcessLabelError(error),
       });
     }
   };
@@ -3232,16 +3626,24 @@ const updateLateReason = async (order: OrderInterface) => {
               headerBgCls =
                 "bg-[#EAF3FC] border-b border-[#0057B8]/20 px-5 py-4.5 flex flex-col gap-3.5";
             }
+                        const isActiveUrgent = Boolean(
+              order.is_urgent && !order.is_cancelled && !order.is_verified,
+            );
 
             return (
-              <div
+                         <div
                 id={`order-card-${order.id}`}
                 key={order.id}
                 className={`
-                                bg-white border border-slate-200/85 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 rounded-2xl overflow-hidden flex flex-col group relative ${borderLeftCls}
-                                ${order.is_cancelled ? "opacity-85" : ""}
-                                ${focusedOrderId === order.id ? "ring-4 ring-[#F1C400] ring-offset-2 shadow-xl" : ""}
-                            `}
+                  bg-white border shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 rounded-2xl overflow-hidden flex flex-col group relative ${borderLeftCls}
+                  ${
+                    isActiveUrgent
+                      ? "border-[#C8102E]/45 ring-2 ring-[#C8102E]/20"
+                      : "border-slate-200/85"
+                  }
+                  ${order.is_cancelled ? "opacity-85" : ""}
+                  ${focusedOrderId === order.id ? "ring-4 ring-[#F1C400] ring-offset-2 shadow-xl" : ""}
+                `}
               >
                 {isAdmin && hasStockReconciliation(order) && (
                   <button
@@ -4404,102 +4806,217 @@ const updateLateReason = async (order: OrderInterface) => {
           size="md"
         >
           <div className="space-y-4">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[12.5px] space-y-1">
-              <div className="flex justify-between">
-                <span className="text-slate-500">ลอต</span>
-                <span className="font-bold text-slate-700">
-                  {reconcilingOrder.lot_number}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">สินค้า</span>
-                <span className="font-bold text-slate-700">
-                  {reconcilingOrder.product_name}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">จำนวนสั่งทำ (เป้าหมาย)</span>
-                <span className="font-bold text-slate-700">
-                  {reconcileCalculation.target}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">
-                  ประเภทกระดาษ (ล็อคจาก Product)
-                </span>
-                <span className="font-bold text-[#0057B8]">
-                  {reconcileCalculation.paperType}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">อัตราส่วน</span>
-                <span className="font-bold text-slate-700">
-                  {reconcileCalculation.qtyPerA3} ชิ้น/แผ่น
-                </span>
-              </div>
-            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+  <div className="flex flex-wrap items-start justify-between gap-2">
+    <div className="min-w-0">
+      <span className="inline-block rounded-lg border border-[#0057B8]/15 bg-[#EAF3FC] px-2 py-0.5 font-mono text-[11px] font-black text-[#0057B8]">
+        ล็อต {reconcilingOrder.lot_number?.trim() || "-"}
+      </span>
+      <h3 className="mt-1.5 text-base font-extrabold leading-snug text-[#00263A]">
+        {reconcilingOrder.product_name}
+      </h3>
+      <p className="mt-0.5 text-[12.5px] text-slate-600">
+        ผลิต {formatCalendarDateForSummary(reconcilingOrder.production_date)}
+        {" · "}หมดอายุ {formatCalendarDateForSummary(reconcilingOrder.expiry_date)}
+      </p>
+    </div>
 
-            <div className="bg-[#E6F8F4] border border-[#00B398]/25 rounded-xl p-3 flex flex-col gap-1.5 text-[12.5px]">
-              {/* ซ่อน ชิ้นเกิน ถ้าเป็น 0 */}
-              {reconcileCalculation.excessQty > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-[#A88700]">ชิ้นเกิน (Excess)</span>
-                  <span className="font-black text-[#A88700]">
-                    {reconcileCalculation.excessQty} ชิ้น
-                  </span>
-                </div>
-              )}
+    <div className="shrink-0 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-right">
+      <div className="text-[11px] font-bold text-slate-500">จำนวนสั่งทำ</div>
+      <div className="text-xl font-extrabold tabular-nums text-[#00263A]">
+        {reconcileCalculation.target.toLocaleString()}{" "}
+        <span className="text-xs font-bold text-slate-500">ชิ้น</span>
+      </div>
+    </div>
+  </div>
 
-              {/* ซ่อน ชิ้นเสีย ถ้าเป็น 0 */}
-              {reconcileCalculation.wasteQty > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-[#C8102E]">ชิ้นเสีย (Waste Qty)</span>
-                  <span className="font-black text-[#C8102E]">
-                    {reconcileCalculation.wasteQty} ชิ้น
-                  </span>
-                </div>
-              )}
+  <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-2.5 text-[12.5px]">
+    <div>
+      <span className="text-slate-500">ประเภทกระดาษ: </span>
+      <b className="text-[#0057B8]">{reconcileCalculation.paperType}</b>
+    </div>
+    <div className="text-right">
+      <span className="text-slate-500">อัตราส่วน: </span>
+      <b className="text-[#00263A]">{reconcileCalculation.qtyPerA3} ชิ้น/ใบ</b>
+    </div>
+  </div>
+</div>
+        {(excessAvailableWarning ||
+  reconcileCalculation.excessBlocked ||
+  reconcileCalculation.excessBoxPlan.showStockSummary) && (
+  <div>
+    <h3 className="text-xl font-extrabold text-[#00263A]">ฉลากเกิน</h3>
+    <p className="text-[13px] text-slate-600">
+      ล็อต <b className="text-[#00263A]">{reconcilingOrder.lot_number?.trim() || "-"}</b>
+      {" · "}ผลิต {formatCalendarDateForSummary(reconcilingOrder.production_date)}
+      {" · "}หมดอายุ {formatCalendarDateForSummary(reconcilingOrder.expiry_date)}
+    </p>
+  </div>
+)}
 
-              {/* เส้นคั่นบางๆ จะแสดงก็ต่อเมื่อมีข้อมูลข้างบน และมีข้อมูลข้างล่าง */}
-              {(reconcileCalculation.excessQty > 0 ||
-                reconcileCalculation.wasteQty > 0) &&
-                (reconcileCalculation.goodA3 > 0 ||
-                  reconcileCalculation.wasteA3 > 0) && (
-                  <div className="border-t border-[#00B398]/20 my-0.5"></div>
-                )}
+{excessAvailableWarning && (
+  <div className="rounded-2xl border border-[#F2A370] bg-[#FFF0E7] p-4 text-sm text-[#8A3B00]">
+    <b>ดึงยอดคลังไม่สำเร็จ</b>
+    <p>ระบบใช้ 0 ชิ้นในการคำนวณ กรุณาตรวจสอบอีกครั้ง</p>
+  </div>
+)}
 
-              {/* ซ่อน กระดาษดี ถ้าเป็น 0 (เผื่อไว้) */}
-              {reconcileCalculation.goodA3 > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-[#008C78]">กระดาษดี (A3)</span>
-                  <span className="font-black text-[#008C78]">
-                    {reconcileCalculation.goodA3} ใบ
-                  </span>
-                </div>
-              )}
+{reconcileCalculation.excessBlocked && (
+  <div className="rounded-2xl border border-[#C8102E] bg-[#FCEAEC] p-4 text-sm font-bold text-[#9B0B23]">
+    {reconcileCalculation.excessBlockedReason === "inconsistent"
+      ? "ข้อมูลฉลากเกินของออเดอร์นี้ไม่สอดคล้องกัน กรุณาติดต่อผู้ดูแลระบบ"
+      : "ไม่สามารถยกเลิก/แก้ไขได้ เพราะฉลากเกินจากรายการนี้ถูกใช้ไปแล้วบางส่วน"}
+  </div>
+)}
 
-              {/* ซ่อน กระดาษเสีย ถ้าเป็น 0 */}
-              {reconcileCalculation.wasteA3 > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-[#C8102E]">กระดาษเสีย (A3)</span>
-                  <span className="font-black text-[#C8102E]">
-                    {reconcileCalculation.wasteA3} ใบ
-                  </span>
-                </div>
-              )}
+{reconcileCalculation.excessBoxPlan.showPaperBox && (
+  <div className="rounded-2xl border-2 border-[#0057B8]/25 bg-white p-4 text-sm shadow-sm">
+    <div className="flex items-center justify-between gap-3">
+      <div>
+        <div className="text-[13px] font-extrabold text-[#0057B8]">
+          {reconcileCalculation.excessBoxPlan.showUseBlock
+            ? "ขั้นที่ 2 · สั่งพิมพ์กระดาษ A3 จริง"
+            : "สั่งพิมพ์กระดาษ A3 จริง"}
+        </div>
+        <div className="mt-1 flex items-baseline gap-2 text-[#00263A]">
+          <span className="text-5xl font-black tabular-nums leading-none">
+            {reconcileCalculation.sheetsNeeded}
+          </span>
+          <span className="text-lg font-extrabold text-slate-600">ใบ</span>
+        </div>
+      </div>
 
-              <div className="border-t border-[#00B398]/20 my-0.5"></div>
+      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-right">
+        <div className="text-[11px] font-bold text-slate-500">ประเภทกระดาษ</div>
+        <div className="text-sm font-extrabold text-[#0057B8]">
+          {reconcileCalculation.paperType}
+        </div>
+        <div className="text-[11px] font-bold text-slate-500">
+          ({reconcileCalculation.qtyPerA3} ชิ้น/ใบ)
+        </div>
+      </div>
+    </div>
 
-              {/* สรุปยอดรวม (ให้แสดงเสมอเพื่อให้เห็นจำนวนตัดสต็อคที่ชัดเจน) */}
-              <div className="flex justify-between">
-                <span className="text-[#008C78] font-bold">
-                  รวมตัดสต็อคทั้งหมด
-                </span>
-                <span className="font-black text-[#008C78]">
-                  {reconcileCalculation.sheetsNeeded} ใบ
-                </span>
-              </div>
-            </div>
+    <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 text-[13px]">
+      <div className="flex justify-between gap-3 py-0.5">
+        <span className="text-slate-600">ยอดที่ต้องผลิตใหม่</span>
+        <b className="text-[#00263A] tabular-nums">
+          {reconcileCalculation.remainingTarget.toLocaleString()} ชิ้น
+        </b>
+      </div>
+      <div className="flex justify-between gap-3 py-0.5">
+        <span className="text-slate-600">จำนวนที่พิมพ์ได้จริง</span>
+        <b className="text-[#0057B8] tabular-nums">
+          {reconcileCalculation.totalPrinted.toLocaleString()} ชิ้น
+        </b>
+      </div>
+      {reconcileCalculation.excessQty > 0 && (
+        <div className="flex justify-between gap-3 py-0.5">
+          <span className="text-slate-600">เหลือเก็บเข้าคลัง (เกินใหม่)</span>
+          <b className="text-[#006B5C] tabular-nums">
+            +{reconcileCalculation.excessQty.toLocaleString()} ชิ้น
+          </b>
+        </div>
+      )}
+    </div>
+  </div>
+)}
+
+{reconcileCalculation.excessBoxPlan.showUseBlock && (
+  <div className="rounded-2xl border border-[#E0B400] bg-[#FFF3BF] p-4 text-[#5A4A00]">
+    <div className="text-[15px] font-extrabold">
+      ขั้นที่ 1 · หยิบฉลากเกินจากที่เก็บ
+    </div>
+    <div className="my-1 flex items-baseline gap-2 text-[#00263A]">
+      <span className="text-6xl font-extrabold tabular-nums">
+        {reconcileCalculation.excessUsed}
+      </span>
+      <span className="text-lg font-extrabold">ชิ้น</span>
+    </div>
+    <p className="text-[13px]">
+      ล็อต {reconcilingOrder.lot_number?.trim() || "-"} เท่านั้น ตรวจวันที่บนฉลากก่อนใช้
+    </p>
+    {reconcilingOrder.good_a3 != null && (
+      <p className="mt-2 text-xs font-bold">
+        ออเดอร์นี้เคยบันทึกแล้ว ยอดนี้เป็นยอดรวม ถ้าหยิบไปแล้วไม่ต้องหยิบเพิ่ม
+      </p>
+    )}
+    {reconcileCalculation.excessBoxPlan.fullyCovered && (
+      <p className="mt-2 rounded-lg bg-[#E6F8F4] p-2 text-sm font-bold text-[#006B5C]">
+        ฉลากเกินพอทั้งออเดอร์ ไม่ต้องตัดกระดาษสำหรับยอดสั่ง
+      </p>
+    )}
+  </div>
+)}
+
+{reconcileCalculation.excessBoxPlan.showDateWarning && (
+  <div className="rounded-2xl border border-[#F2A370] bg-[#FFF0E7] p-4 text-[13px]">
+    <div className="mb-2 font-extrabold text-[#8A3B00]">⚠ วันที่ในคลังไม่ตรงกับออเดอร์</div>
+    <div className="grid grid-cols-[64px_1fr_1fr] gap-x-2 gap-y-1">
+      <span />
+      <b>ในคลัง</b>
+      <b>ออเดอร์</b>
+      <span className="text-slate-600">ผลิต</span>
+      <b className="text-[#8A3B00]">
+        {formatCalendarDateForSummary(reconcileCalculation.excessStockProductionDate || "")}
+      </b>
+      <span>{formatCalendarDateForSummary(reconcilingOrder.production_date)}</span>
+      <span className="text-slate-600">หมดอายุ</span>
+      <b className="text-[#8A3B00]">
+        {formatCalendarDateForSummary(reconcileCalculation.excessStockExpiryDate || "")}
+      </b>
+      <span>{formatCalendarDateForSummary(reconcilingOrder.expiry_date)}</span>
+    </div>
+  </div>
+)}
+
+{reconcileCalculation.excessUsed > 0 && reconcileCalculation.target > 0 && (
+  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+    <div className="mb-2 text-[13px] font-extrabold text-[#00263A]">
+      ยอดสั่ง {reconcileCalculation.target.toLocaleString()} ชิ้น มาจากไหน
+    </div>
+    <div className="flex h-3.5 overflow-hidden rounded-full bg-[#0057B8]">
+      <div
+        className="bg-[#B98F00]"
+        style={{
+          width: `${(reconcileCalculation.excessUsed / reconcileCalculation.target) * 100}%`,
+        }}
+      />
+    </div>
+    <div className="mt-2 flex justify-between text-sm font-extrabold">
+      <span className="text-[#6E5B00]">จากคลัง {reconcileCalculation.excessUsed}</span>
+      <span className="text-[#0057B8]">ผลิตใหม่ {reconcileCalculation.remainingTarget}</span>
+    </div>
+  </div>
+)}
+
+{reconcileCalculation.excessBoxPlan.showStockSummary && (
+  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+    <div className="mb-2 text-[13px] font-extrabold text-[#00263A]">ยอดคลังฉลากเกิน (ชิ้น)</div>
+    <div className="grid grid-cols-4 gap-1.5 text-center">
+      {[
+        { label: "ก่อนบันทึก", value: reconcileCalculation.excessAvailable, cls: "bg-slate-100 text-[#00263A]" },
+        { label: "หยิบใช้", value: `−${reconcileCalculation.excessUsed}`, cls: "bg-[#FCEAEC] text-[#9B0B23]" },
+        { label: "เกินใหม่", value: `+${reconcileCalculation.excessQty}`, cls: "bg-[#E6F8F4] text-[#006B5C]" },
+        {
+          label: "หลังบันทึก",
+          value:
+            reconcileCalculation.excessAvailable -
+            reconcileCalculation.excessUsed +
+            reconcileCalculation.excessQty,
+          cls: "bg-[#00263A] text-white",
+        },
+      ].map((item) => (
+        <div key={item.label} className={`rounded-xl px-1 py-2 ${item.cls}`}>
+          <div className="text-xs">{item.label}</div>
+          <div className="text-xl font-extrabold">{item.value}</div>
+        </div>
+      ))}
+    </div>
+  </div>
+)}
+
+
 
             <div className="flex gap-3 pt-2 border-t border-slate-100">
               <button
@@ -4512,7 +5029,10 @@ const updateLateReason = async (order: OrderInterface) => {
               <button
                 type="button"
                 onClick={submitReconcile}
-                disabled={isSubmittingReconcile}
+                disabled={
+                  isSubmittingReconcile ||
+                  reconcileCalculation.excessBlocked
+                }
                 className="flex-1 bg-[#0057B8] hover:bg-[#004A9F] text-white py-3 rounded-xl font-bold text-xs shadow-md disabled:opacity-50 disabled:cursor-not-allowed transition duration-300"
               >
                 {isSubmittingReconcile
@@ -4524,7 +5044,21 @@ const updateLateReason = async (order: OrderInterface) => {
         </Modal>
       )}
 
-{expandedOrder && (<OrderDetailModal order={expandedOrder} printText={detailPrint?.state === "ready" ? detailPrint.text : null} formatDescription={detailPrint && "formatDescription" in detailPrint ? detailPrint.formatDescription : null} printState={detailPrint?.state} isAdmin={isAdmin} onClose={() => setExpandedOrder(null)} />)}
+{expandedOrder && (
+  <OrderDetailModal
+    order={expandedOrder}
+    printText={detailPrint?.state === "ready" ? detailPrint.text : null}
+    formatDescription={
+      detailPrint && "formatDescription" in detailPrint
+        ? detailPrint.formatDescription
+        : null
+    }
+    printState={detailPrint?.state}
+    isAdmin={isAdmin}
+    onClose={() => setExpandedOrder(null)}
+  />
+)}
+
       {showScrollTop && (
         <button
           type="button"

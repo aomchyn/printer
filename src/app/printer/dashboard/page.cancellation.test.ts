@@ -21,7 +21,7 @@ describe("Dashboard cancellation preserves monthly snapshots", () => {
     const order: Record<string, unknown> = { id: 7, product_id: "CARD", product_name: "Test card", good_a3: 8, waste_a3: 2, qty_per_a3_used: 1, paper_type: "300 แกรม", created_by_user_id: "actor" };
     const monthly = [{ source_paper_report_id: 10, paper_used_a3: 10 }];
     let reports = [{ id: 10, order_id: 7 }];
-    const rpc = vi.fn();
+    const rpc = vi.fn().mockResolvedValue({ error: null });
     const supabase = { rpc, from: (table: string) => ({
       delete: () => {
         const filters: Record<string, unknown> = {};
@@ -43,7 +43,11 @@ describe("Dashboard cancellation preserves monthly snapshots", () => {
     };
     await evaluate<(o: unknown)=>Promise<void>>("undoReconcile",context)(order);
     await evaluate<(o: unknown)=>Promise<void>>("handleCancelOrder",context)(order);
-    expect(rpc).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith(
+      "reverse_excess_label_for_order",
+      { p_order_id: 7 },
+    );
     expect(writes.map(w=>[w.table,w.operation])).toEqual([["paper_transactions","delete"],["paper_reports","delete"],["orders","update"],["orders","update"]]);
     expect(writes[0].value).toEqual({reference_id:7,transaction_type:"OUT"});
     expect(order.is_cancelled).toBe(true); expect(order.good_a3).toBeNull(); expect(reports).toEqual([]);
