@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, X } from "lucide-react";
+import { Check, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -40,6 +40,7 @@ export default function DailyCheckModal({ ordersByPaperType, onClose }: Props) {
     }
   });
   const [onlyPending, setOnlyPending] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     try {
@@ -65,6 +66,20 @@ export default function DailyCheckModal({ ordersByPaperType, onClose }: Props) {
 
   const all = Object.values(ordersByPaperType).flat();
   const done = all.filter(isChecked).length;
+  const keyword = searchQuery.trim().toLowerCase();
+
+  const visibleEntries = Object.entries(ordersByPaperType)
+    .map(([paperType, orders]) => {
+      const visible = orders.filter((o) => {
+        if (onlyPending && isChecked(o)) return false;
+        if (keyword && !o.productName.toLowerCase().includes(keyword)) {
+          return false;
+        }
+        return true;
+      });
+      return [paperType, visible] as const;
+    })
+    .filter(([, visible]) => visible.length > 0);
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-[#00263A]/35 sm:p-4">
@@ -92,6 +107,28 @@ export default function DailyCheckModal({ ordersByPaperType, onClose }: Props) {
               style={{ width: `${all.length ? (done / all.length) * 100 : 0}%` }}
             />
           </div>
+
+          <div className="relative mt-3">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5F6B70]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ค้นหาชื่อสินค้า..."
+              className="w-full rounded-lg border border-[#D9E1E2] bg-[#F8FAFB] py-2 pl-9 pr-9 text-[13px] text-[#101820] placeholder-[#5F6B70] focus:border-[#0057B8] focus:bg-white focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="ล้างคำค้นหา"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[#5F6B70] hover:text-[#101820]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
           <div className="mt-2 flex justify-between text-[12px]">
             <label className="flex items-center gap-1.5 text-[#101820]">
               <input
@@ -111,22 +148,21 @@ export default function DailyCheckModal({ ordersByPaperType, onClose }: Props) {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {all.length === 0 && (
+          {all.length === 0 ? (
             <p className="p-8 text-center text-[13px] text-[#5F6B70]">
               วันนี้ยังไม่มีรายการพิมพ์
             </p>
-          )}
-          {Object.entries(ordersByPaperType).map(([paperType, orders]) => {
-            const visible = orders.filter((o) => !onlyPending || !isChecked(o));
-            if (visible.length === 0) return null;
-            return (
+          ) : visibleEntries.length === 0 ? (
+            <p className="p-8 text-center text-[13px] text-[#5F6B70]">
+              ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา
+            </p>
+          ) : (
+            visibleEntries.map(([paperType, visible]) => (
               <section key={paperType}>
                 <h4 className="sticky top-0 bg-[#EAF3FC] px-4 py-2 text-[13px] font-bold text-[#0057B8]">
                   {paperType}
                 </h4>
                 {visible.map((o) => {
-                  const good = o.totalPrinted - o.wasteQty;
-                  const short = o.targetQty - good;
                   const ok = isChecked(o);
                   return (
                     <div
@@ -144,19 +180,10 @@ export default function DailyCheckModal({ ordersByPaperType, onClose }: Props) {
                           {o.productName}
                         </p>
                         <p className="mt-1 text-[12px] text-[#101820]">
-                          สั่ง {o.targetQty.toLocaleString()} / ได้ดี{" "}
-                          {good.toLocaleString()} ชิ้น{" "}
-                          {o.targetQty === 0 ? (
-                            <b className="text-[#5F6B70]">ไม่ระบุยอดสั่ง</b>
-                          ) : short > 0 ? (
-                            <b className="text-[#C8102E]">
-                              ขาด {short.toLocaleString()}
-                            </b>
-                          ) : (
-                            <b className="text-[#008C78]">
-                              ครบ{short < 0 && ` เกิน ${(-short).toLocaleString()}`}
-                            </b>
-                          )}
+                          A3{" "}
+                          <b className="text-[#0057B8]">
+                            {o.sheetsNeeded.toLocaleString()} แผ่น
+                          </b>
                         </p>
                       </div>
                       <button
@@ -171,8 +198,8 @@ export default function DailyCheckModal({ ordersByPaperType, onClose }: Props) {
                   );
                 })}
               </section>
-            );
-          })}
+            ))
+          )}
         </div>
       </div>
     </div>,
