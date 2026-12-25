@@ -401,18 +401,20 @@ useEffect(() => {
     wasteQtyRemark?: string;
     wasteA3Remark?: string;
   }>({});
-  const [excessAvailabilityPlan, setExcessAvailabilityPlan] = useState<{
+    const [excessAvailabilityPlan, setExcessAvailabilityPlan] = useState<{
     available: number;
     productionDate: string | null;
     expiryDate: string | null;
     blocked: boolean;
     blockedReason: "consumed" | "inconsistent" | null;
+    departmentAllowed: boolean;
   }>({
     available: 0,
     productionDate: null,
     expiryDate: null,
     blocked: false,
     blockedReason: null,
+    departmentAllowed: false,
   });
   const [excessAvailableWarning, setExcessAvailableWarning] =
     useState(false);
@@ -1196,7 +1198,6 @@ setDue({
 
       return;
     }
-
     setReconcileErrors({});
     setExcessAvailabilityPlan({
       available: 0,
@@ -1204,16 +1205,18 @@ setDue({
       expiryDate: null,
       blocked: false,
       blockedReason: null,
+      departmentAllowed: false, 
     });
     setExcessAvailableWarning(false);
 
-       let availableAfterReverse = 0;
+    let availableAfterReverse = 0;
     let stockProductionDate: string | null = null;
     let stockExpiryDate: string | null = null;
     let blocked = false;
     let blockedReason: "consumed" | "inconsistent" | null = null;
+    let departmentAllowed = false; 
     try {
-      // ✅ เช็คสิทธิ์แผนกก่อน ให้ตรงกับ logic ใน SQL deduct_excess_label_stock
+      // 3. เช็คสิทธิ์แผนกก่อนดึงคลังฉลากเกิน
       const { data: deptAllowed, error: deptError } = await supabase.rpc(
         "excess_label_department_allowed",
         { p_department_value: order.created_by_department || "" },
@@ -1221,15 +1224,18 @@ setDue({
 
       if (deptError) {
         availableAfterReverse = 0;
+        departmentAllowed = false;
         setExcessAvailableWarning(true);
       } else if (!deptAllowed) {
         availableAfterReverse = 0;
+        departmentAllowed = false;
         stockProductionDate = null;
         stockExpiryDate = null;
         blocked = false;
         blockedReason = null;
         setExcessAvailableWarning(false);
       } else {
+        departmentAllowed = true;
         const orderLot = String(order.lot_number || "").trim();
         const orderKey = {
           product_id: order.product_id,
@@ -1263,7 +1269,7 @@ setDue({
             ? String(orderStockRow.expiry_date).slice(0, 10)
             : null;
           const activeLedgerRows =
-            ((ledgerRows || []) as ExcessAvailabilityLedgerRow[]);
+            (ledgerRows || []) as ExcessAvailabilityLedgerRow[];
           const uniqueLedgerKeys = new Map(
             activeLedgerRows
               .filter(
@@ -1287,14 +1293,18 @@ setDue({
             if (
               ledgerKeyRow &&
               (ledgerKeyRow.product_id !== orderKey.product_id ||
-                String(ledgerKeyRow.lot_number || "").trim() !== orderKey.lot_number)
+                String(ledgerKeyRow.lot_number || "").trim() !==
+                  orderKey.lot_number)
             ) {
               const { data: ledgerStockRow, error: ledgerStockError } =
                 await supabase
                   .from("excess_label_stock")
                   .select("quantity,production_date,expiry_date")
                   .eq("product_id", ledgerKeyRow.product_id)
-                  .eq("lot_number", String(ledgerKeyRow.lot_number || "").trim())
+                  .eq(
+                    "lot_number",
+                    String(ledgerKeyRow.lot_number || "").trim(),
+                  )
                   .is("deleted_at", null)
                   .maybeSingle();
               if (!ledgerStockError) {
@@ -1320,14 +1330,17 @@ setDue({
       }
     } catch {
       availableAfterReverse = 0;
+      departmentAllowed = false;
       setExcessAvailableWarning(true);
     }
+
     setExcessAvailabilityPlan({
       available: availableAfterReverse,
       productionDate: stockProductionDate,
       expiryDate: stockExpiryDate,
       blocked,
       blockedReason,
+      departmentAllowed, 
     });
 
     const qtyPerA3 = meta.qtyPerA3;
@@ -1399,7 +1412,8 @@ setDue({
       (Boolean(excessAvailabilityPlan.expiryDate) &&
         Boolean(orderExpiryDate) &&
         excessAvailabilityPlan.expiryDate !== orderExpiryDate);
-    const excessBoxPlan = getExcessBoxPlan({
+       const excessAllowed = excessAvailabilityPlan.departmentAllowed;
+    const rawExcessBoxPlan = getExcessBoxPlan({
       excessUsed: usage.excessUsed,
       remainingTarget: usage.remainingTarget,
       excessAvailable: excessAvailabilityPlan.available,
@@ -1409,6 +1423,16 @@ setDue({
       sheetsNeeded: usage.sheetsNeeded,
       datesDiffer,
     });
+    const excessBoxPlan = excessAllowed
+      ? rawExcessBoxPlan
+      : {
+          ...rawExcessBoxPlan,
+          fullyCovered: false,
+          showUseBlock: false,
+          showStockSummary: false,
+          showDateWarning: false,
+          showPaperBox: true,
+        };
 
     return {
       paperType: meta.paperType,
@@ -1420,15 +1444,16 @@ setDue({
       autoGoodA3: usage.autoGoodA3,
       sheetsNeeded: usage.sheetsNeeded,
       totalPrinted: usage.totalPrinted,
-      excessQty: usage.excessQty,
+      excessQty: excessAllowed ? usage.excessQty : 0,
       excessAvailable: excessAvailabilityPlan.available,
-      excessUsed: usage.excessUsed,
+      excessUsed: excessAllowed ? usage.excessUsed : 0,
       remainingTarget: usage.remainingTarget,
       excessStockProductionDate: excessAvailabilityPlan.productionDate,
       excessStockExpiryDate: excessAvailabilityPlan.expiryDate,
       excessBoxPlan,
       excessBlocked: excessAvailabilityPlan.blocked,
       excessBlockedReason: excessAvailabilityPlan.blockedReason,
+      excessAllowed,
     };
   }, [
     reconcilingOrder,
@@ -1569,7 +1594,7 @@ setDue({
                       <div><b>ล็อต</b>: ${reconcilingOrder.lot_number?.trim() || "-"}</div>
                       <div><b>วันผลิต</b>: ${formatCalendarDateForSummary(reconcilingOrder.production_date)} <b>วันหมดอายุ</b>: ${formatCalendarDateForSummary(reconcilingOrder.expiry_date)}</div>
                     </div>
-                    ${(excessAvailableWarning || reconcileCalculation.excessBlocked || reconcileCalculation.excessBoxPlan.showStockSummary) ? `
+                    ${reconcileCalculation.excessAllowed && (excessAvailableWarning || reconcileCalculation.excessBlocked || reconcileCalculation.excessBoxPlan.showStockSummary) ? `
                     <div style="margin:8px 0;">
                       <div style="margin-bottom:6px;font-size:15px;font-weight:800;color:#A88700;">ฉลากเกิน</div>
                       ${excessAvailableWarning ? `<div style="margin-bottom:6px;border:1px solid #F1C400;border-radius:8px;padding:7px;background:#FFF8D6;color:#A88700;">ไม่สามารถดึงยอดฉลากเกินล่าสุดได้ ระบบใช้ 0 ชิ้นในการคำนวณ กรุณาตรวจสอบอีกครั้ง</div>` : ""}
@@ -1619,7 +1644,37 @@ setDue({
 
     if (!confirmResult.isConfirmed) return;
 
+    // ✅ เพิ่มส่วนนี้: ถามก่อนบันทึกฉลากเกินเข้าคลัง (เฉพาะแผนกที่มีสิทธิ์และมีฉลากเกินใหม่)
+    let shouldDepositExcess = true;
+    if (reconcileCalculation.excessAllowed && reconcileCalculation.excessQty > 0) {
+      const depositPrompt = await AppSwal.fire({
+        icon: "question",
+        title: "บันทึกฉลากเกินเข้าคลัง?",
+        html: `
+          <div style="text-align:left; font-size:13px;">
+            <p>รายการนี้มีฉลากเกินใหม่จำนวน <b style="color:#008C78; font-size:16px;">+${reconcileCalculation.excessQty.toLocaleString()}</b> ชิ้น</p>
+            <p style="margin-top:6px; color:#5F6B70;">ต้องการรับฉลากเกินนี้เข้าคลังฉลากเกินหรือไม่?</p>
+          </div>
+        `,
+        showDenyButton: true,
+        showCancelButton: true,
+        confirmButtonText: "✓ รับเข้าคลัง",
+        denyButtonText: "ไม่รับเข้าคลัง",
+        cancelButtonText: "กลับไปแก้ไข",
+        confirmButtonColor: "#00B398",
+        denyButtonColor: "#75787B",
+        cancelButtonColor: "#CBD5E1",
+        returnFocus: false,
+      });
+
+      if (depositPrompt.isDismissed) {
+        return; // กดยกเลิก / กลับไปแก้ไข -> หยุดบันทึก
+      }
+      shouldDepositExcess = depositPrompt.isConfirmed; // กด "รับเข้าคลัง" = true, "ไม่รับเข้าคลัง" = false
+    }
+
     setIsSubmittingReconcile(true);
+
     let ledgerTouched = false;
     try {
       const entryId = reconcilingOrder.id;
@@ -1690,7 +1745,11 @@ setDue({
             excessAvailable: usedQty,
           });
 
-      if (finalUsage.excessQty > 0 && finalUsage.sheetsNeeded > 0) {
+            if (
+        shouldDepositExcess &&
+        finalUsage.excessQty > 0 &&
+        finalUsage.sheetsNeeded > 0
+      ) {
         const { error: depositError } = await supabase.rpc(
           "deposit_excess_label_stock",
           {
@@ -4841,9 +4900,10 @@ const updateLateReason = async (order: OrderInterface) => {
     </div>
   </div>
 </div>
-        {(excessAvailableWarning ||
-  reconcileCalculation.excessBlocked ||
-  reconcileCalculation.excessBoxPlan.showStockSummary) && (
+        {reconcileCalculation.excessAllowed &&
+  (excessAvailableWarning ||
+    reconcileCalculation.excessBlocked ||
+    reconcileCalculation.excessBoxPlan.showStockSummary) && (
   <div>
     <h3 className="text-xl font-extrabold text-[#00263A]">ฉลากเกิน</h3>
     <p className="text-[13px] text-slate-600">
