@@ -309,6 +309,10 @@ function formatCalendarDateForSummary(date: string): string {
 
 export default function DashboardPage() {
   const [orders, setOrders] = useState<OrderInterface[]>([]);
+  const ordersRef = useRef(orders);
+useEffect(() => {
+  ordersRef.current = orders;
+}, [orders]);
   const [holidays, setHolidays] = useState<Set<string> | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [editingOrder, setEditingOrder] = useState<OrderInterface | null>(null);
@@ -619,7 +623,12 @@ useEffect(() => {
             if (nextProductId && !productMetaMapRef.current[nextProductId]) {
               void fetchProductMeta();
             }
-            if (newData.updated_at) {
+const before = ordersRef.current.find((o) => o.id === newData.id);
+const isRealEdit =
+  !!before &&
+  ((newData.edit_summary ?? null) !== (before.edit_summary ?? null) ||
+    (!!newData.is_cancelled && !before.is_cancelled));
+if (isRealEdit && newData.updated_at) {
               const updateTS = new Date(newData.updated_at as string).getTime();
               if (nowTS - updateTS < 10000) {
                 playNotificationSound();
