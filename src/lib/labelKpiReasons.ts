@@ -14,6 +14,7 @@ export const LABEL_LATE_REASONS: LateReasonOption[] = [
   { code: "MACHINE_DOWN", label: "เครื่องพิมพ์เสีย / รอซ่อมบำรุง", excludeFromKpi: true },
   { code: "SYSTEM_DOWN", label: "ระบบล่ม / อินเทอร์เน็ตขัดข้อง", excludeFromKpi: true },
   { code: "QA_LATE_RECEIVE", label: "QA กดรับฉลากช้า", excludeFromKpi: true },
+  { code: "SPEC_QA", label: "ขึ้นสเปคฉลาก", excludeFromKpi: true},
 
   // --- กลุ่มที่ "นับ" (หลุด KPI) ---
   { code: "INTERNAL_DELAY", label: "ดำเนินการไม่ทันตามกำหนด", excludeFromKpi: false },
