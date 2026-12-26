@@ -1390,6 +1390,7 @@ export default function FgcodeManagement() {
                         <option value="">เลือกประเภทงาน</option>
                         <option value="business_card">นามบัตร</option>
                         <option value="brochure">Brochure</option>
+                        <option value="sticker">กระดาษสติกเกอร์</option>
                       </select>
                     </label>
                   )}

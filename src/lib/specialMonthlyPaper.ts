@@ -1,6 +1,7 @@
 export const SPECIAL_MONTHLY_JOB_LABELS = {
   business_card: "นามบัตร",
   brochure: "Brochure",
+  sticker: "กระดาษสติกเกอร์",
   note_based: "งานจากหมายเหตุ",
 } as const;
 
@@ -13,7 +14,7 @@ export interface SpecialMonthlyPaperRow {
 }
 
 export function isProductMonthlyJobType(value: unknown): value is ProductMonthlyJobType {
-  return value === "business_card" || value === "brochure";
+  return value === "business_card" || value === "brochure" || value === "sticker";
 }
 
 export function currentBangkokMonth(now = new Date()): string {
