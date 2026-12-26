@@ -1,9 +1,11 @@
 "use client";
 
 import { supabase } from "@/lib/supabase";
-import { Package, Plus, Trash2, TrendingDown, TrendingUp } from "lucide-react";
+
+import { toPng } from "html-to-image";
+import { Camera, Package, Plus, Trash2, TrendingDown, TrendingUp } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
 import { StockSkeleton } from "./skeleton-loading-stock";
 
@@ -297,6 +299,37 @@ export default function StockPage() {
       ...transactions.map((tx) => tx.paper_type),
     ]),
   );
+
+  const stockCardRef = useRef<HTMLDivElement>(null);
+const [capturing, setCapturing] = useState(false);
+
+const handleCaptureStock = async () => {
+  if (!stockCardRef.current) return;
+  try {
+    setCapturing(true);
+    const dataUrl = await toPng(stockCardRef.current, {
+      cacheBust: true,
+      pixelRatio: 2, // รูปคมชัด 2x
+      backgroundColor: "#00263A",
+    });
+
+    const link = document.createElement("a");
+    const today = new Date().toLocaleDateString("en-CA", {
+      timeZone: "Asia/Bangkok",
+    });
+    link.download = `stock-paper-${today}.png`;
+    link.href = dataUrl;
+    link.click();
+  } catch {
+    Swal.fire({
+      icon: "error",
+      title: "บันทึกภาพไม่สำเร็จ",
+      text: "กรุณาลองใหม่อีกครั้ง",
+    });
+  } finally {
+    setCapturing(false);
+  }
+};
 
   const balances = balanceTypes.map((type) => {
     const typeTxs = transactions.filter((t) => t.paper_type === type);
@@ -614,30 +647,57 @@ export default function StockPage() {
             </form>
           </div>
 
-          <div className="bg-gradient-to-br from-[#00263A] to-[#004A9F] border border-[#00263A] rounded-2xl p-5 shadow-sm">
-            <h3 className="text-[11px] font-black text-[#BFEFF5] uppercase tracking-widest mb-3">
-              สต็อคกระดาษคงเหลือ
-            </h3>
-            <div className="grid grid-cols-2 gap-2.5">
-              {balances.map((b) => (
-                <div
-                  key={b.type}
-                  className="bg-white/5 border border-white/10 rounded-xl p-2.5 text-center"
-                >
-                  <span className="block text-[10px] text-[#BFEFF5]/80 mb-1 truncate">
-                    {b.type}
-                  </span>
-                  <span
-                    className={`block text-lg font-bold ${getStockBalanceColor(b.balance)}`}
-                  >
-                    {b.balance.toLocaleString()}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+<div className="bg-gradient-to-br from-[#00263A] to-[#004A9F] border border-[#00263A] rounded-2xl p-5 shadow-sm">
+  <div className="flex items-center justify-end mb-2">
+    <button
+      type="button"
+      onClick={handleCaptureStock}
+      disabled={capturing}
+      className="flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+    >
+      <Camera className="w-3.5 h-3.5" />
+      {capturing ? "กำลังบันทึก..." : "บันทึกรูป"}
+    </button>
+  </div>
 
+  {/* ส่วนที่จะถูกจับภาพ (ไม่ติดปุ่มบันทึกรูป) */}
+  <div
+    ref={stockCardRef}
+    className="bg-gradient-to-br from-[#00263A] to-[#004A9F] rounded-xl p-3"
+  >
+    <div className="flex items-center justify-between mb-2.5 px-1">
+      <span className="text-[11px] font-black text-[#BFEFF5] uppercase tracking-widest">
+        สต็อคกระดาษคงเหลือ
+      </span>
+      <span className="text-[10px] text-[#BFEFF5]/70">
+        {new Date().toLocaleDateString("th-TH", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        })}
+      </span>
+    </div>
+
+    <div className="grid grid-cols-1 gap-2">
+      {balances.map((b) => (
+        <div
+          key={b.type}
+          className="flex items-center justify-between gap-3 bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5"
+        >
+          <span className="text-[11.5px] leading-snug text-[#BFEFF5]/90 break-words">
+            {b.type}
+          </span>
+          <span
+            className={`shrink-0 text-lg font-bold tabular-nums ${getStockBalanceColor(b.balance)}`}
+          >
+            {b.balance.toLocaleString()}
+          </span>
+        </div>
+      ))}
+    </div>
+  </div>
+</div> 
+</div> 
         {/* ── Right column: history & daily summary ── */}
         <div className="lg:col-span-2 bg-white border border-[#D9E1E2] rounded-2xl p-5 shadow-sm flex flex-col">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 gap-3">
