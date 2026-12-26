@@ -1,41 +1,42 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import Swal from "sweetalert2";
-import {
-  PackagePlus,
-  Search,
-  Tags,
-  X,
-  Plus,
-  RefreshCw,
-  Settings2,
-  Trash2,
-} from "lucide-react";
-import Modal from "../components/Modal";
-import { supabase } from "@/lib/supabase";
 import {
   decidePostAdjustAction,
   mapExcessLabelError,
 } from "@/lib/excessLabel";
-import { formatProductDate } from "@/lib/productPrinting";
-import ExcessLabelAdjustmentModal, {
-  type ExcessLabelAdjustmentDraft,
-  type ExcessLabelProduct,
-} from "./ExcessLabelAdjustmentModal";
-import ExcessLabelDepartmentSettings from "./ExcessLabelDepartmentSettings";
 import { formatExcessLabelDateTime } from "@/lib/excessLabelFormat";
-import {
-  computeRemaining,
-} from "@/lib/excessLabelQuantity";
 import {
   computeBalancesAfter,
   countLinkedOrders,
   describeTransaction,
   type ExcessLabelHistoryOrder,
 } from "@/lib/excessLabelHistory";
+import {
+  computeRemaining,
+} from "@/lib/excessLabelQuantity";
 import { fieldStateClass } from "@/lib/excessLabelUi";
+import { formatProductDate } from "@/lib/productPrinting";
+import { supabase } from "@/lib/supabase";
+import {
+  PackagePlus,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  Tags,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Swal from "sweetalert2";
+import Modal from "../components/Modal";
+import ExcessLabelAdjustmentModal, {
+  type ExcessLabelAdjustmentDraft,
+  type ExcessLabelProduct,
+} from "./ExcessLabelAdjustmentModal";
+import ExcessLabelDepartmentSettings from "./ExcessLabelDepartmentSettings";
+import HiddenLotsModal from "./HiddenLotsModal";
 
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
@@ -123,6 +124,7 @@ export default function ExcessLabelsPage() {
   const [historyLoadedKey, setHistoryLoadedKey] = useState<string | null>(null);
   const [adjustMode, setAdjustMode] = useState<"row" | "new" | null>(null);
   const [showDepartmentSettings, setShowDepartmentSettings] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
   const [adjustmentRow, setAdjustmentRow] = useState<StockRow | null>(null);
   const [deletingRow, setDeletingRow] = useState<StockRow | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
@@ -711,6 +713,13 @@ export default function ExcessLabelsPage() {
           </select>
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:justify-end">
             <button
+  type="button"
+  onClick={() => setShowHidden(true)}
+  className="rounded-lg border border-[#D9E1E2] bg-white px-3 py-2.5 text-[13px] font-semibold text-slate-600"
+>
+  ล็อตที่ซ่อน
+</button>
+            <button
               type="button"
               onClick={() => setShowDepartmentSettings(true)}
               className="flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#0057B8]/40 bg-white px-3 py-2.5 text-[13px] font-semibold text-[#0057B8] transition-colors hover:bg-[#F5F9FF] active:scale-95 sm:w-auto"
@@ -1011,6 +1020,14 @@ export default function ExcessLabelsPage() {
           onSubmit={adjustStock}
         />
       )}
+{showHidden && (
+  <HiddenLotsModal
+    productMap={productMap}
+    userMap={userMap}
+    onClose={() => setShowHidden(false)}
+    onRestored={() => void fetchData(false)} // เพิ่มบรรทัดนี้
+  />
+)}
       {showDepartmentSettings && (
         <ExcessLabelDepartmentSettings
           onClose={() => setShowDepartmentSettings(false)}
