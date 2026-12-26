@@ -25,7 +25,11 @@ const MONTHS = [
   "ธันวาคม",
 ];
 
-type Urgent = { due_at: string; completed_at: string | null };
+type Urgent = {
+  due_at: string;
+  completed_at: string | null;
+  kpi_excluded: boolean;
+};
 type Waste = {
   created_at: string;
   total_a3: number;
@@ -39,6 +43,8 @@ type LabelOrder = {
   no_file_started_at?: string | null;
   no_file_paused_ms?: number | null;
   created_by_department: string | null;
+  is_urgent?: boolean | null;
+  kpi_excluded?: boolean | null;
 };
 
 async function fetchHolidays(): Promise<Set<string>> {
@@ -61,7 +67,7 @@ async function fetchLabelOrders(year: number): Promise<LabelOrder[]> {
     const { data, error } = await supabase
       .from("orders")
       .select(
-        "id, created_at, received_at, no_file_started_at, no_file_paused_ms, created_by_department",
+        "id, created_at, received_at, no_file_started_at, no_file_paused_ms, created_by_department, is_urgent, kpi_excluded",
       )
       .eq("is_deleted", false)
       .eq("is_cancelled", false)
@@ -83,6 +89,7 @@ async function fetchLabelOrders(year: number): Promise<LabelOrder[]> {
   return allRows.filter(
     (o) =>
       Date.parse(o.created_at) >= COUNTDOWN_START &&
+      !o.is_urgent &&
       /^(PD|QA)/i.test(o.created_by_department?.trim() ?? ""),
   );
 }
@@ -165,15 +172,13 @@ export async function exportKpiExcel(year: number) {
   MONTHS.forEach((name, m) => {
     // 1. งานด่วน
     const jobs = urgent.filter((j) => new Date(j.due_at).getMonth() === m);
-    const missed = jobs.filter((j) =>
-      j.completed_at
+    const isMissed = (j: Urgent) =>
+      !j.kpi_excluded &&
+      (j.completed_at
         ? Date.parse(j.completed_at) > Date.parse(j.due_at)
-        : Date.parse(j.due_at) < now.getTime(),
-    ).length;
-    const onTime = jobs.filter(
-      (j) =>
-        j.completed_at && Date.parse(j.completed_at) <= Date.parse(j.due_at),
-    ).length;
+        : Date.parse(j.due_at) < now.getTime());
+    const missed = jobs.filter(isMissed).length;
+    const onTime = jobs.filter((j) => j.completed_at && !isMissed(j)).length;
     const counted = onTime + missed;
     const urgentPct = counted
       ? Math.floor((onTime / counted) * 1000) / 10
@@ -193,10 +198,15 @@ export async function exportKpiExcel(year: number) {
       // 3. รับฉลากภายใน 2 ชม. (PD/QA) — หักเวลารอไฟล์แล้ว
     const lOrders = labelOrders.filter((o) => getBkkMonth(o.created_at) === m);
        const labelOnTime = lOrders.filter(
-      (o) => o.received_at && getEffectiveWorkingMs(o, holidays, now.getTime()) <= LIMIT_MS,
+      (o) =>
+        o.received_at &&
+        (o.kpi_excluded ||
+          getEffectiveWorkingMs(o, holidays, now.getTime()) <= LIMIT_MS),
     ).length;
     const labelLate = lOrders.filter(
-      (o) => getEffectiveWorkingMs(o, holidays, now.getTime()) > LIMIT_MS,
+      (o) =>
+        !(o.received_at && o.kpi_excluded) &&
+        getEffectiveWorkingMs(o, holidays, now.getTime()) > LIMIT_MS,
     ).length;
     const labelCounted = labelOnTime + labelLate;
     const labelPct = labelCounted

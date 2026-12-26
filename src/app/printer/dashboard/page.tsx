@@ -13,6 +13,7 @@ import { workingMsBetween } from "@/lib/labelCountdown";
 
 import { getLateReasonOption } from "@/lib/labelKpiReasons";
 import { getEffectiveWorkingMs } from "@/lib/labelTimer";
+import { COUNTDOWN_START, LABEL_LIMIT_MS, isOrderLate, promptLateReason } from "@/lib/lateReason";
 import {
   calculateProductExpiryDate,
   parseProductShelfLifeMonths,
@@ -52,7 +53,6 @@ import DigitBox from "../components/DigitBox";
 import EditHistory from "../components/EditHistory";
 import Modal from "../components/Modal";
 import LabelCountdown from "./LabelCountdown";
-import { COUNTDOWN_START, LABEL_LIMIT_MS, isOrderLate, promptLateReason } from "@/lib/lateReason";
 import { DashboardSkeleton } from "./loading-skeleton";
 import OrderDetailModal from "./OrderDetailModal";
 import UrgentCountdown from "./UrgentCountdown";
@@ -2624,23 +2624,10 @@ const markReceived = async (order: OrderInterface) => {
       icon: "error",
       title: "ไม่มีสิทธิ์",
       text: "เฉพาะพนักงานแผนก QA เท่านั้นที่สามารถยืนยันการรับฉลากได้",
-      confirmButtonText: "รับทราบ",
-      confirmButtonColor: "#0057B8",
     });
     return;
   }
 
- const clickedAt = Date.now(); // เวลาที่ใช้เลือกสาเหตุไม่ถูกนับ
-if (!holidays) {
-  AppSwal.fire({ icon: "info", title: "กำลังโหลดวันหยุด กรุณาลองใหม่" });
-  return;
-}
-
-let reason: Awaited<ReturnType<typeof promptLateReason>> = null;
-if (isOrderLate(order, clickedAt, holidays)) {
-  reason = await promptLateReason(order, "บันทึกและรับฉลาก");
-  if (!reason) return;
-} else {
   const result = await AppSwal.fire({
     title: "ยืนยันรับฉลากแล้ว?",
     text: `${order.product_name} (ล็อต ${order.lot_number})`,
@@ -2650,32 +2637,18 @@ if (isOrderLate(order, clickedAt, holidays)) {
     cancelButtonText: "ยกเลิก",
   });
   if (!result.isConfirmed) return;
-}
 
-   try {
-    const nowIso = new Date(clickedAt).toISOString();
-    const receiverName = getCurrentUserIdentifier();
+  try {
     const received = {
       is_received: true,
-      received_by: receiverName,
+      received_by: getCurrentUserIdentifier(),
       received_by_user_id: currentUserId,
-      received_at: nowIso,
-      ...(reason && {
-        kpi_late_reason: reason.code,
-        kpi_late_note: reason.note || null,
-        kpi_excluded: reason.excludeFromKpi,
-      }),
+      received_at: new Date().toISOString(),
     };
 
     const { error } = await supabase
       .from("orders")
-      .update({
-        ...received,
-        ...(reason && {
-          kpi_reason_updated_at: nowIso,
-          kpi_reason_updated_by: receiverName,
-        }),
-      })
+      .update(received)
       .eq("id", order.id);
     if (error) throw error;
 
@@ -2685,8 +2658,7 @@ if (isOrderLate(order, clickedAt, holidays)) {
     AppSwal.fire({ icon: "success", title: "บันทึกการรับฉลากสำเร็จ", timer: 1500, showConfirmButton: false });
   } catch {
     AppSwal.fire({ icon: "error", title: "บันทึกไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง" });
-  } 
-
+  }
 };
 
 const unmarkReceived = async (order: OrderInterface) => {

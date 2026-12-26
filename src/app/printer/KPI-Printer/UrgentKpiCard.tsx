@@ -3,21 +3,31 @@
 import { supabase } from "@/lib/supabase";
 import { useEffect, useState } from "react";
 import {
-    Bar,
-    BarChart,
-    CartesianGrid,
-    Cell,
-    LabelList,
-    Legend,
-    Pie,
-    PieChart,
-    ReferenceLine,
-    ResponsiveContainer,
-    Tooltip,
-    XAxis,
-    YAxis,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  LabelList,
+  Legend,
+  Pie,
+  PieChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
 import { fetchKpiRows } from "./fetchKpiRows";
+
+import { getLateReasonOption } from "@/lib/labelKpiReasons";
+
+interface ReceiveInfo {
+  id: number;
+  received_at: string | null;
+  received_by: string | null;
+  kpi_late_reason: string | null;
+  kpi_late_note: string | null;
+}
 
 const TARGET = 95; // ผ่านเมื่อได้ตั้งแต่ค่านี้ (หลุดได้ไม่เกิน 5%)
 const BOX = "bg-white border border-[#D9E1E2] rounded-2xl p-6";
@@ -37,9 +47,10 @@ const SHORT_MONTHS = [
 ];
 
 const isMissed = (j: Job) =>
-  j.completed_at
+  !j.kpi_excluded && // สาเหตุไม่นับ KPI ให้ถือว่าผ่าน
+  (j.completed_at
     ? Date.parse(j.completed_at) > Date.parse(j.due_at)
-    : Date.parse(j.due_at) < Date.now();
+    : Date.parse(j.due_at) < Date.now());
 
 function summarize(list: Job[]) {
   const onTime = list.filter((j) => j.completed_at && !isMissed(j)).length;
@@ -65,6 +76,7 @@ interface Job {
   due_at: string;
   completed_at: string | null;
   department: string | null;
+  kpi_excluded: boolean;
 }
 
 const fmt = (iso: string) =>
@@ -84,6 +96,31 @@ export default function UrgentKpiCard({
   const [jobs, setJobs] = useState<Job[]>([]);
   const [error, setError] = useState(false);
   const [names, setNames] = useState<Record<string, string>>({});
+  const [received, setReceived] = useState<Record<string, ReceiveInfo>>({});
+
+useEffect(() => {
+  let active = true;
+  const ids = jobs.filter((j) => j.source === "dashboard").map((j) => j.job_id);
+  const load = async () => {
+    const found: Record<string, ReceiveInfo> = {};
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("id, received_at, received_by, kpi_late_reason, kpi_late_note")
+        .in("id", ids.slice(i, i + 200));
+      if (error) {
+        console.error(error);
+        return;
+      }
+      for (const o of data ?? []) found[String(o.id)] = o;
+    }
+    if (active) setReceived(found);
+  };
+  void load();
+  return () => {
+    active = false;
+  };
+}, [jobs]);
 
   useEffect(() => {
     let active = true;
@@ -424,39 +461,50 @@ export default function UrgentKpiCard({
             )}
           </div>
 
-          {missed.length > 0 && (
-            <div className="overflow-x-auto mt-4">
-              <table className="w-full text-sm whitespace-nowrap">
-                <thead className="text-left text-[#8A9498]">
-                  <tr>
-                    <th>หน่วยงาน</th>
-                    <th>Lot</th>
-                    <th>สินค้า</th>
-                    <th>กำหนด</th>
-                    <th>เสร็จเมื่อ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {missed.map((j) => (
-                    <tr
-                      key={`${j.source}-${j.job_id}`}
-                      className="border-t border-[#D9E1E2]"
-                    >
-                      <td className="py-1.5 pr-3">{dept(j)}</td>
-                      <td className="pr-3">{j.lot_number}</td>
-                      <td className="pr-3">
-                        {names[j.product_id ?? ""] || j.product_id}
-                      </td>
-                      <td className="pr-3">{fmt(j.due_at)}</td>
-                      <td className="text-[#C8102E]">
-                        {j.completed_at ? fmt(j.completed_at) : "ยังไม่เสร็จ"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+        {missed.length > 0 && (
+  <div className="overflow-x-auto mt-4">
+    <table className="w-full text-sm whitespace-nowrap">
+      <thead className="text-left text-[#8A9498]">
+        <tr>
+          <th>หน่วยงาน</th>
+          <th>Lot</th>
+          <th>สินค้า</th>
+          <th>กำหนด</th>
+          <th>เสร็จเมื่อ</th>
+          <th className="pl-3">รับเมื่อ</th>
+          <th className="pl-3">รับโดย</th>
+          <th className="pl-3">สาเหตุ</th>
+        </tr>
+      </thead>
+      <tbody>
+        {missed.map((j) => {
+          const r = j.source === "dashboard" ? received[j.job_id] : undefined;
+          return (
+            <tr key={`${j.source}-${j.job_id}`} className="border-t border-[#D9E1E2]">
+              <td className="py-1.5 pr-3">{dept(j)}</td>
+              <td className="pr-3">{j.lot_number}</td>
+              <td className="pr-3">{names[j.product_id ?? ""] || j.product_id}</td>
+              <td className="pr-3">{fmt(j.due_at)}</td>
+              <td className="text-[#C8102E]">
+                {j.completed_at ? fmt(j.completed_at) : "ยังไม่เสร็จ"}
+              </td>
+              <td className="pl-3">
+                {r?.received_at ? fmt(r.received_at) : r ? "ยังไม่รับ" : "-"}
+              </td>
+              <td className="pl-3">{r?.received_by || "-"}</td>
+              <td className="pl-3">
+                {getLateReasonOption(r?.kpi_late_reason)?.label ?? r?.kpi_late_reason ?? "-"}
+                {r?.kpi_late_note && (
+                  <div className="text-xs text-[#8A9498]">{r.kpi_late_note}</div>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+)}
         </>
       )}
     </section>

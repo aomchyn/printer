@@ -60,6 +60,7 @@ interface LabelOrderRow {
   kpi_late_reason?: string | null;
   kpi_late_note?: string | null;
   kpi_excluded?: boolean | null;
+  is_urgent?: boolean | null;
 }
 
 export default function LabelKpiCard({
@@ -93,7 +94,7 @@ export default function LabelKpiCard({
         const { data, error } = await supabase
           .from("orders")
           .select(
-            "id, lot_number, product_name, created_by_department, created_at, received_at, no_file_started_at, no_file_paused_ms, order_type, kpi_late_reason, kpi_late_note, kpi_excluded, is_cancelled",
+            "id, lot_number, product_name, created_by_department, created_at, received_at, no_file_started_at, no_file_paused_ms, order_type, kpi_late_reason, kpi_late_note, kpi_excluded, is_cancelled, is_urgent",
           )
           .eq("is_deleted", false)
           .eq("is_cancelled", false)
@@ -119,6 +120,7 @@ export default function LabelKpiCard({
       const filtered = allRows.filter(
         (o) =>
           Date.parse(o.created_at) >= COUNTDOWN_START &&
+          !o.is_urgent && // งานด่วนวัดที่ KPI งานด่วน
           /^(PD|QA)/i.test(o.created_by_department?.trim() ?? ""),
       );
       setYearRows(filtered);
@@ -190,9 +192,9 @@ export default function LabelKpiCard({
       const d = deptMap.get(deptKey);
       const elapsed = getEffectiveWorkingMs(o, holidays, now);
 
-      // นับทั้งหมด ไม่มีการยกเว้น KPI
+      // สาเหตุ "ไม่นับ KPI" ให้ถือว่าผ่าน
       if (o.received_at) {
-        if (elapsed <= LIMIT_MS) {
+        if (o.kpi_excluded || elapsed <= LIMIT_MS) {
           if (monthly[mIdx]) monthly[mIdx].onTime++;
           if (isSelectedMonth) {
             onTime++;
@@ -249,7 +251,7 @@ export default function LabelKpiCard({
     );
 
     const pie = [
-      { name: "ทันเวลา (≤2 ชม.)", value: onTime, color: "#00B398" },
+      { name: "ผ่าน KPI", value: onTime, color: "#00B398" },
       { name: "รับช้า (>2 ชม.)", value: late, color: "#C8102E" },
       {
         name: "เลย 2 ชม. (ยังไม่รับ)",
@@ -341,7 +343,7 @@ export default function LabelKpiCard({
             </div>
             <div className="rounded-xl border border-[#00B398]/25 bg-[#E6F8F4] p-3">
               <div className="flex items-center gap-1 text-[11px] font-bold text-[#008C78]">
-                <CheckCircle2 className="h-3.5 w-3.5" /> ทันเวลา (≤2 ชม.)
+                <CheckCircle2 className="h-3.5 w-3.5" /> ผ่าน KPI
               </div>
               <div className="mt-1 text-2xl font-black text-[#003B32] tabular-nums">
                 {stats.onTime}
@@ -489,7 +491,7 @@ export default function LabelKpiCard({
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Bar
                       dataKey="onTime"
-                      name="ทันเวลา (≤2 ชม.)"
+                      name="ผ่าน KPI"
                       stackId="a"
                       fill="#00B398"
                     />
