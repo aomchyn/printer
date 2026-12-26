@@ -52,6 +52,11 @@ const isMissed = (j: Job) =>
     ? Date.parse(j.completed_at) > Date.parse(j.due_at)
     : Date.parse(j.due_at) < Date.now());
 
+    const isLateOrOverdue = (j: Job) =>
+  j.completed_at
+    ? Date.parse(j.completed_at) > Date.parse(j.due_at)
+    : Date.parse(j.due_at) < Date.now();
+
 function summarize(list: Job[]) {
   const onTime = list.filter((j) => j.completed_at && !isMissed(j)).length;
   const missed = list.filter(isMissed);
@@ -97,24 +102,58 @@ export default function UrgentKpiCard({
   const [error, setError] = useState(false);
   const [names, setNames] = useState<Record<string, string>>({});
   const [received, setReceived] = useState<Record<string, ReceiveInfo>>({});
+interface LateInfo {
+  kpi_late_reason: string | null;
+  kpi_late_note: string | null;
+}
+
+const [paperLateInfo, setPaperLateInfo] = useState<Record<string, LateInfo>>({});
 
 useEffect(() => {
   let active = true;
-  const ids = jobs.filter((j) => j.source === "dashboard").map((j) => j.job_id);
+  const dashboardIds = jobs
+    .filter((j) => j.source === "dashboard")
+    .map((j) => j.job_id);
+  const paperIds = jobs
+    .filter((j) => j.source === "paper_report")
+    .map((j) => j.job_id);
+
   const load = async () => {
     const found: Record<string, ReceiveInfo> = {};
-    for (let i = 0; i < ids.length; i += 200) {
+    for (let i = 0; i < dashboardIds.length; i += 200) {
       const { data, error } = await supabase
         .from("orders")
         .select("id, received_at, received_by, kpi_late_reason, kpi_late_note")
-        .in("id", ids.slice(i, i + 200));
+        .in("id", dashboardIds.slice(i, i + 200));
       if (error) {
         console.error(error);
         return;
       }
       for (const o of data ?? []) found[String(o.id)] = o;
     }
-    if (active) setReceived(found);
+
+    const foundPaper: Record<string, LateInfo> = {};
+    for (let i = 0; i < paperIds.length; i += 200) {
+      const { data, error } = await supabase
+        .from("paper_reports")
+        .select("id, kpi_late_reason, kpi_late_note")
+        .in("id", paperIds.slice(i, i + 200));
+      if (error) {
+        console.error(error);
+        return;
+      }
+      for (const p of data ?? []) {
+        foundPaper[String(p.id)] = {
+          kpi_late_reason: p.kpi_late_reason,
+          kpi_late_note: p.kpi_late_note,
+        };
+      }
+    }
+
+    if (active) {
+      setReceived(found);
+      setPaperLateInfo(foundPaper);
+    }
   };
   void load();
   return () => {
@@ -156,6 +195,7 @@ useEffect(() => {
   const inMonth = (j: Job, m: number) => new Date(j.due_at).getMonth() === m;
   const current = summarize(jobs.filter((j) => inMonth(j, month)));
   const { missed, pct } = current;
+  const lateList = jobs.filter((j) => inMonth(j, month) && isLateOrOverdue(j));
 
   const monthlyTrend = SHORT_MONTHS.map((label, m) => {
     const r = summarize(jobs.filter((j) => inMonth(j, m)));
@@ -461,14 +501,18 @@ useEffect(() => {
             )}
           </div>
 
-        {missed.length > 0 && (
+{lateList.length > 0 && (
   <div className="overflow-x-auto mt-4">
+    <h3 className="text-sm font-black text-[#00263A] mb-2">
+      รายละเอียดงานด่วนที่เลยกำหนด ({lateList.length} งาน)
+    </h3>
     <table className="w-full text-sm whitespace-nowrap">
       <thead className="text-left text-[#8A9498]">
         <tr>
           <th>หน่วยงาน</th>
           <th>Lot</th>
           <th>สินค้า</th>
+          <th>สถานะ KPI</th>
           <th>กำหนด</th>
           <th>เสร็จเมื่อ</th>
           <th className="pl-3">รับเมื่อ</th>
@@ -477,13 +521,38 @@ useEffect(() => {
         </tr>
       </thead>
       <tbody>
-        {missed.map((j) => {
+        {lateList.map((j) => {
           const r = j.source === "dashboard" ? received[j.job_id] : undefined;
+          const lateReason =
+            j.source === "dashboard"
+              ? r?.kpi_late_reason
+              : paperLateInfo[j.job_id]?.kpi_late_reason;
+          const lateNote =
+            j.source === "dashboard"
+              ? r?.kpi_late_note
+              : paperLateInfo[j.job_id]?.kpi_late_note;
+
           return (
-            <tr key={`${j.source}-${j.job_id}`} className="border-t border-[#D9E1E2]">
+            <tr
+              key={`${j.source}-${j.job_id}`}
+              className="border-t border-[#D9E1E2]"
+            >
               <td className="py-1.5 pr-3">{dept(j)}</td>
               <td className="pr-3">{j.lot_number}</td>
-              <td className="pr-3">{names[j.product_id ?? ""] || j.product_id}</td>
+              <td className="pr-3">
+                {names[j.product_id ?? ""] || j.product_id}
+              </td>
+              <td className="pr-3">
+                {j.kpi_excluded ? (
+                  <span className="inline-block rounded-full bg-[#F0F3F4] px-2 py-0.5 text-xs font-bold text-[#5F6B70]">
+                    ไม่นับ KPI
+                  </span>
+                ) : (
+                  <span className="inline-block rounded-full bg-[#FCEAEC] px-2 py-0.5 text-xs font-bold text-[#C8102E]">
+                    หลุด KPI
+                  </span>
+                )}
+              </td>
               <td className="pr-3">{fmt(j.due_at)}</td>
               <td className="text-[#C8102E]">
                 {j.completed_at ? fmt(j.completed_at) : "ยังไม่เสร็จ"}
@@ -493,9 +562,9 @@ useEffect(() => {
               </td>
               <td className="pl-3">{r?.received_by || "-"}</td>
               <td className="pl-3">
-                {getLateReasonOption(r?.kpi_late_reason)?.label ?? r?.kpi_late_reason ?? "-"}
-                {r?.kpi_late_note && (
-                  <div className="text-xs text-[#8A9498]">{r.kpi_late_note}</div>
+                {getLateReasonOption(lateReason)?.label ?? lateReason ?? "-"}
+                {lateNote && (
+                  <div className="text-xs text-[#8A9498]">{lateNote}</div>
                 )}
               </td>
             </tr>
