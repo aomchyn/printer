@@ -10,10 +10,8 @@ import {
   type ExcessAvailabilityLedgerRow,
 } from "@/lib/excessLabel";
 import { workingMsBetween } from "@/lib/labelCountdown";
-import {
-  getLateReasonOption,
-  LABEL_LATE_REASONS,
-} from "@/lib/labelKpiReasons";
+
+import { getLateReasonOption } from "@/lib/labelKpiReasons";
 import { getEffectiveWorkingMs } from "@/lib/labelTimer";
 import {
   calculateProductExpiryDate,
@@ -54,13 +52,11 @@ import DigitBox from "../components/DigitBox";
 import EditHistory from "../components/EditHistory";
 import Modal from "../components/Modal";
 import LabelCountdown from "./LabelCountdown";
+import { COUNTDOWN_START, LABEL_LIMIT_MS, isOrderLate, promptLateReason } from "@/lib/lateReason";
 import { DashboardSkeleton } from "./loading-skeleton";
 import OrderDetailModal from "./OrderDetailModal";
+import UrgentCountdown from "./UrgentCountdown";
 
-
-
-const COUNTDOWN_START = Date.parse("2026-12-24T08:10:00+07:00");
-const LABEL_LIMIT_MS = 2 * 60 * 60 * 1000; // 2 ชั่วโมง
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
   cancelButtonColor: "#75787B",
@@ -92,6 +88,18 @@ function urgentLabel(iso?: string | null): string {
     ? "ด่วนภายในวันนี้"
     : "งานด่วน";
 }
+
+function formatUrgentDiff(ms: number): string {
+  const totalMin = Math.floor(Math.abs(ms) / 60_000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const minutes = totalMin % 60;
+
+  if (days > 0) return `${days} วัน ${hours} ชม. ${minutes} นาที`;
+  if (hours > 0) return `${hours} ชม. ${minutes} นาที`;
+  return `${minutes} นาที`;
+}
+
 export interface OrderInterface {
   id: number;
   order_date: string;
@@ -752,21 +760,13 @@ if (isRealEdit && newData.updated_at) {
 
 const pendingLateReasonOrders = useMemo(() => {
   if (!isAdmin || !holidays) return [];
-  return sortedOrders.filter((order) => {
-    if (order.is_cancelled) return false;
-    if (order.order_type !== "พิมพ์ฉลาก") return false;
-    if (!/^(PD|QA)/i.test(order.created_by_department?.trim() ?? "")) return false;
-    if (Date.parse(order.created_at) < COUNTDOWN_START) return false;
-    if (!order.received_at) return false; // ต้องกดรับฉลากแล้ว
-    if (order.kpi_late_reason) return false; // ยังไม่ได้ระบุสาเหตุ
-
-    const elapsedMs = getEffectiveWorkingMs(
-      order,
-      holidays,
-      Date.parse(order.received_at),
-    );
-    return elapsedMs > LABEL_LIMIT_MS;
-  });
+  return sortedOrders.filter(
+    (o) =>
+      !o.is_cancelled &&
+      !o.kpi_late_reason &&
+      !!o.received_at &&
+      isOrderLate(o, Date.parse(o.received_at), holidays),
+  );
 }, [sortedOrders, holidays, isAdmin]);
 
   const shouldShowPendingFileOrders =
@@ -2630,61 +2630,63 @@ const markReceived = async (order: OrderInterface) => {
     return;
   }
 
+ const clickedAt = Date.now(); // เวลาที่ใช้เลือกสาเหตุไม่ถูกนับ
+if (!holidays) {
+  AppSwal.fire({ icon: "info", title: "กำลังโหลดวันหยุด กรุณาลองใหม่" });
+  return;
+}
+
+let reason: Awaited<ReturnType<typeof promptLateReason>> = null;
+if (isOrderLate(order, clickedAt, holidays)) {
+  reason = await promptLateReason(order, "บันทึกและรับฉลาก");
+  if (!reason) return;
+} else {
   const result = await AppSwal.fire({
     title: "ยืนยันรับฉลากแล้ว?",
-    text: `คุณต้องการยืนยันว่าได้รับฉลากของ ${order.product_name} (ล็อต ${order.lot_number}) เรียบร้อยแล้วหรือไม่?`,
+    text: `${order.product_name} (ล็อต ${order.lot_number})`,
     icon: "question",
     showCancelButton: true,
-    confirmButtonColor: "#008C78",
-    cancelButtonColor: "#75787B",
     confirmButtonText: "✓ ยืนยันรับฉลาก",
     cancelButtonText: "ยกเลิก",
   });
   if (!result.isConfirmed) return;
+}
 
-  try {
-    const nowIso = new Date().toISOString();
+   try {
+    const nowIso = new Date(clickedAt).toISOString();
     const receiverName = getCurrentUserIdentifier();
+    const received = {
+      is_received: true,
+      received_by: receiverName,
+      received_by_user_id: currentUserId,
+      received_at: nowIso,
+      ...(reason && {
+        kpi_late_reason: reason.code,
+        kpi_late_note: reason.note || null,
+        kpi_excluded: reason.excludeFromKpi,
+      }),
+    };
 
     const { error } = await supabase
       .from("orders")
       .update({
-        is_received: true,
-        received_by: receiverName,
-        received_by_user_id: currentUserId,
-        received_at: nowIso,
+        ...received,
+        ...(reason && {
+          kpi_reason_updated_at: nowIso,
+          kpi_reason_updated_by: receiverName,
+        }),
       })
       .eq("id", order.id);
-
     if (error) throw error;
 
     setOrders((prev) =>
-      prev.map((o) =>
-        o.id === order.id
-          ? {
-              ...o,
-              is_received: true,
-              received_by: receiverName,
-              received_by_user_id: currentUserId,
-              received_at: nowIso,
-            }
-          : o,
-      ),
+      prev.map((o) => (o.id === order.id ? { ...o, ...received } : o)),
     );
-
-    AppSwal.fire({
-      icon: "success",
-      title: "บันทึกการรับฉลากสำเร็จ",
-      timer: 1500,
-      showConfirmButton: false,
-    });
+    AppSwal.fire({ icon: "success", title: "บันทึกการรับฉลากสำเร็จ", timer: 1500, showConfirmButton: false });
   } catch {
-    AppSwal.fire({
-      icon: "error",
-      title: "บันทึกไม่สำเร็จ",
-      text: "กรุณาลองใหม่อีกครั้ง",
-    });
-  }
+    AppSwal.fire({ icon: "error", title: "บันทึกไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง" });
+  } 
+
 };
 
 const unmarkReceived = async (order: OrderInterface) => {
@@ -2784,124 +2786,8 @@ const unmarkReceived = async (order: OrderInterface) => {
 const updateLateReason = async (order: OrderInterface) => {
   if (!isAdmin) return;
 
-  const excludedReasons = LABEL_LATE_REASONS.filter((r) => r.excludeFromKpi);
-  const countedReasons = LABEL_LATE_REASONS.filter((r) => !r.excludeFromKpi);
-
-  const { value: formValues, isConfirmed } = await AppSwal.fire({
-    title: "ระบุสาเหตุเกินกำหนด 2 ชม.",
-    html: `
-      <div style="text-align:left;font-size:13px;">
-        <p style="margin-bottom:10px;color:#475569;">
-          คำสั่ง: <b>${order.product_name}</b> (ล็อต ${order.lot_number})
-        </p>
-        <input type="hidden" id="swal-late-reason" value="${order.kpi_late_reason || ""}" />
-
-        <div style="margin-bottom:10px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;padding:8px;">
-          <div style="font-size:12px;font-weight:800;color:#15803d;margin-bottom:6px;">
-            🟢 ยกเว้น KPI (ไม่นับรวมในคะแนน)
-          </div>
-          <div style="display:grid;gap:6px;">
-            ${excludedReasons
-              .map(
-                (r) => `
-                <button type="button" data-code="${r.code}" data-group="excluded"
-                  class="swal-reason-btn"
-                  style="text-align:left;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:13px;cursor:pointer;">
-                  ${r.label}
-                </button>`,
-              )
-              .join("")}
-          </div>
-        </div>
-
-        <div style="margin-bottom:10px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;padding:8px;">
-          <div style="font-size:12px;font-weight:800;color:#b91c1c;margin-bottom:6px;">
-            🔴 นับ KPI (นำมาคิดรวมในคะแนน)
-          </div>
-          <div style="display:grid;gap:6px;">
-            ${countedReasons
-              .map(
-                (r) => `
-                <button type="button" data-code="${r.code}" data-group="counted"
-                  class="swal-reason-btn"
-                  style="text-align:left;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:13px;cursor:pointer;">
-                  ${r.label}
-                </button>`,
-              )
-              .join("")}
-          </div>
-        </div>
-
-        <textarea id="swal-late-note" class="swal2-textarea"
-          placeholder="รายละเอียดเพิ่มเติม (บังคับกรอกเมื่อเลือก 'อื่นๆ')"
-          style="width:100%;margin:0;font-size:13px;height:76px;border-radius:8px;">${order.kpi_late_note || ""}</textarea>
-      </div>
-    `,
-    icon: "warning",
-    showCancelButton: true,
-    confirmButtonText: "✓ บันทึกสาเหตุ",
-    cancelButtonText: "ยกเลิก",
-    confirmButtonColor: "#0057B8",
-    cancelButtonColor: "#75787B",
-    didOpen: () => {
-      const hiddenInput = document.getElementById(
-        "swal-late-reason",
-      ) as HTMLInputElement | null;
-      const buttons =
-        document.querySelectorAll<HTMLButtonElement>(".swal-reason-btn");
-
-      const highlightButton = (btn: HTMLButtonElement) => {
-        const isExcluded = btn.dataset.group === "excluded";
-        btn.style.background = isExcluded ? "#dcfce7" : "#fee2e2";
-        btn.style.borderColor = isExcluded ? "#16a34a" : "#dc2626";
-        btn.style.color = isExcluded ? "#14532d" : "#7f1d1d";
-        btn.style.fontWeight = "700";
-      };
-
-      buttons.forEach((btn) => {
-        if (hiddenInput?.value && btn.dataset.code === hiddenInput.value) {
-          highlightButton(btn);
-        }
-        btn.addEventListener("click", () => {
-          if (hiddenInput) hiddenInput.value = btn.dataset.code || "";
-          buttons.forEach((b) => {
-            b.style.background = "#fff";
-            b.style.borderColor = "#cbd5e1";
-            b.style.color = "#0f172a";
-            b.style.fontWeight = "400";
-          });
-          highlightButton(btn);
-        });
-      });
-    },
-    preConfirm: () => {
-      const reasonEl = document.getElementById(
-        "swal-late-reason",
-      ) as HTMLInputElement | null;
-      const noteEl = document.getElementById(
-        "swal-late-note",
-      ) as HTMLTextAreaElement | null;
-      const code = reasonEl?.value?.trim() ?? "";
-      const note = noteEl?.value?.trim() ?? "";
-
-      if (!code) {
-        Swal.showValidationMessage("กรุณาเลือกสาเหตุที่เกินกำหนด");
-        return false;
-      }
-      const opt = getLateReasonOption(code);
-      if (opt?.requireNote && !note) {
-        Swal.showValidationMessage("กรุณากรอกรายละเอียดเพิ่มเติม");
-        return false;
-      }
-      return {
-        code,
-        note,
-        excludeFromKpi: opt?.excludeFromKpi ?? false,
-      };
-    },
-  });
-
-  if (!isConfirmed || !formValues) return;
+    const formValues = await promptLateReason(order);
+  if (!formValues) return;
 
   try {
     const nowIso = new Date().toISOString();
@@ -3997,6 +3883,7 @@ const updateLateReason = async (order: OrderInterface) => {
   Date.parse(order.created_at) >= COUNTDOWN_START &&
   order.order_type === "พิมพ์ฉลาก" &&
   !order.is_cancelled &&
+  !order.is_urgent &&
   /^(PD|QA)/i.test(order.created_by_department?.trim() ?? "") && (() => {
     const elapsedMs = getEffectiveWorkingMs(
       order,
@@ -4054,80 +3941,22 @@ const updateLateReason = async (order: OrderInterface) => {
       </>
     );
   })()}
- {order.is_urgent && order.required_at && (() => {
-  const status = urgentLabel(order.required_at);
-  const isOverdue = !order.is_verified && status === "เกินกำหนด";
-  const isToday = !order.is_verified && status === "ด่วนภายในวันนี้";
-
-  return (
-    <div
-      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
-        isOverdue
-          ? "border-[#C8102E]/40 border-l-4 border-l-[#C8102E] bg-[#FCEAEC] text-[#9B0B23]"
-          : isToday
-            ? "border-[#FF6A13]/35 border-l-4 border-l-[#FF6A13] bg-[#FFF4EC] text-[#9A3412]"
-            : "border-[#C8102E]/20 border-l-4 border-l-[#C8102E]/60 bg-[#FDF6F7] text-[#9B0B23]"
-      }`}
-    >
-      {/* ฝั่งซ้าย: ไอคอน + หัวข้อ + สถานะ */}
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-            isOverdue
-              ? "bg-[#C8102E] text-white shadow-sm"
-              : isToday
-                ? "bg-[#FF6A13] text-white shadow-sm"
-                : "bg-[#C8102E]/10 text-[#C8102E]"
-          }`}
-        >
-          <Clock className="h-4 w-4" />
-        </span>
-
-        <div className="min-w-0 leading-tight">
-          <div className="text-[10.5px] font-bold uppercase tracking-wider opacity-75">
-            ต้องการภายใน
-          </div>
-          {!order.is_verified && (
-            <div className="mt-0.5 flex items-center gap-1.5 text-[12px] font-black">
-              {(isToday || isOverdue) && (
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span
-                    className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
-                      isOverdue ? "bg-[#C8102E]" : "bg-[#FF6A13]"
-                    }`}
-                  />
-                  <span
-                    className={`relative inline-flex h-2 w-2 rounded-full ${
-                      isOverdue ? "bg-[#C8102E]" : "bg-[#FF6A13]"
-                    }`}
-                  />
-                </span>
-              )}
-              <span className="truncate">{status}</span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ฝั่งขวา: วันและเวลาที่ต้องการ */}
-      <div className="shrink-0 text-right leading-tight">
-        <div className="text-[13px] font-black tabular-nums">
-          {bangkokDay(new Date(order.required_at)) === bangkokDay(new Date())
-  ? "วันนี้"
-  : bangkokDay(new Date(order.required_at))}
-        </div>
-        <div className="mt-0.5 text-[12px] font-bold tabular-nums opacity-85">
-          {new Date(order.required_at).toLocaleTimeString("en-GB", {
-            timeZone: "Asia/Bangkok",
-            hour: "2-digit",
-            minute: "2-digit",
-          })}{" "}
-          น.
-        </div>
-      </div>
-    </div>
-  );
-})()}
+{order.is_urgent && order.required_at && !order.is_cancelled && (
+  <UrgentCountdown
+    createdAt={order.created_at}
+    requiredAt={order.required_at}
+    receivedAt={order.received_at}
+  />
+)}
+{isAdmin && holidays && order.is_urgent && !order.is_cancelled && order.received_at &&
+  isOrderLate(order, Date.parse(order.received_at), holidays) && (
+    <button type="button" onClick={() => updateLateReason(order)}
+      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-bold">
+      {order.kpi_late_reason
+        ? `${order.kpi_excluded ? "🟢 ยกเว้น KPI" : "🔴 นับ KPI"}: ${getLateReasonOption(order.kpi_late_reason)?.label}`
+        : "⚠️ เกินกำหนด กดเพื่อระบุสาเหตุ"}
+    </button>
+  )}
 
   <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 sm:gap-4 text-[13px]">
     <span className="text-[#5F6B70] font-bold uppercase tracking-wider text-[11px] shrink-0">
