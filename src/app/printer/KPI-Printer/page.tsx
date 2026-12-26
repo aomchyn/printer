@@ -4,11 +4,11 @@ import { supabase } from "@/lib/supabase";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Swal from "sweetalert2";
+import MintKpiPanel from "../paper-report/MintKpiPanel";
 import { exportKpiExcel } from "./exportKpiExcel";
 import LabelKpiCard from "./LabelKpiCard";
 import PaperWasteKpiCard from "./PaperWasteKpiCard";
 import UrgentKpiCard from "./UrgentKpiCard";
-
 const MONTHS = [
   "มกราคม",
   "กุมภาพันธ์",
@@ -129,6 +129,11 @@ export default function KpiPage() {
       </header>
 
       <LabelKpiCard year={year} month={month} />
+     <MintKpiPanel
+  revision={0}
+  selectedMonth={`${year}-${String(month + 1).padStart(2, "0")}`}
+  readOnly
+/>
       <UrgentKpiCard year={year} month={month} />
       <PaperWasteKpiCard year={year} month={month} />
     </div>

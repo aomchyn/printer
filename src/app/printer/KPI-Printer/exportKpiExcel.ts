@@ -3,10 +3,10 @@ import { supabase } from "@/lib/supabase";
 import ExcelJS from "exceljs";
 import { fetchKpiRows } from "./fetchKpiRows";
 
-// ต้องตรงกับ TARGET ใน UrgentKpiCard, WASTE_KPI_TARGET ใน PaperWasteKpiCard และ TARGET_PERCENT ใน LabelKpiCard
 const URGENT_TARGET = 95; // ผ่านเมื่อ >= 95%
 const WASTE_TARGET = 1; // ผ่านเมื่อ < 1%
 const LABEL_TARGET = 98; // ผ่านเมื่อ >= 98%
+const MINT_TARGET = 98; // ผ่านเมื่อ >= 98%
 const COUNTDOWN_START = Date.parse("2026-12-24T08:10:00+07:00");
 const LIMIT_MS = 2 * 60 * 60 * 1000; // 2 ชั่วโมง
 
@@ -46,6 +46,22 @@ type LabelOrder = {
   is_urgent?: boolean | null;
   kpi_excluded?: boolean | null;
 };
+type MintJob = {
+  ordered_date: string;
+  completed_at: string | null;
+};
+
+const toBkkDay = (d: Date) =>
+  d.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+
+function mintDueDate(ordered: string, holidays: Set<string>) {
+  const d = new Date(`${ordered}T00:00:00Z`);
+  for (let n = 0; n < 3; ) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (d.getUTCDay() !== 0 && !holidays.has(d.toISOString().slice(0, 10))) n++;
+  }
+  return d.toISOString().slice(0, 10);
+}
 
 async function fetchHolidays(): Promise<Set<string>> {
   const { data, error } = await supabase
@@ -95,12 +111,16 @@ async function fetchLabelOrders(year: number): Promise<LabelOrder[]> {
 }
 
 export async function exportKpiExcel(year: number) {
-   const [urgent, waste, labelOrders, holidays] = await Promise.all([
+  const [urgent, waste, labelOrders, holidays, mintRes] = await Promise.all([
     fetchKpiRows<Urgent>("urgent_kpi_jobs", year),
     fetchKpiRows<Waste>("paper_waste_kpi_records", year),
     fetchLabelOrders(year),
     fetchHolidays(),
+    supabase.from("mint_kpi_jobs").select("ordered_date, completed_at"),
   ]);
+  if (mintRes.error) throw mintRes.error;
+  const mintJobs = (mintRes.data ?? []) as MintJob[];
+  const today = toBkkDay(new Date());
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(`KPI ${year}`, {
@@ -112,13 +132,17 @@ export async function exportKpiExcel(year: number) {
       fitToHeight: 1,
     },
   });
-  // A-F (งานด่วน), G-J (กระดาษเสีย), K-O (รับฉลาก 2 ชม.)
-  ws.columns = [16, 12, 10, 12, 12, 16, 14, 14, 12, 16, 12, 10, 14, 12, 16].map(
-    (width) => ({ width }),
-  );
+
+  // A-F (งานด่วน), G-J (กระดาษเสีย), K-O (รับฉลาก 2 ชม.), P-T (งานคุณมิ้นท์ ไม่ด่วน)
+  ws.columns = [
+    16, 12, 10, 12, 12, 16,
+    14, 14, 12, 16,
+    12, 10, 14, 12, 16,
+    12, 10, 14, 12, 16,
+  ].map((width) => ({ width }));
 
   ws.addRow([`สรุป KPI ประจำปี ${year}`]).font = { bold: true, size: 16 };
-  ws.mergeCells("A1:O1");
+  ws.mergeCells("A1:T1");
   ws.addRow([
     "เดือน",
     `งานด่วน (เป้า ≥ ${URGENT_TARGET}%)`,
@@ -131,6 +155,11 @@ export async function exportKpiExcel(year: number) {
     "",
     "",
     `รับฉลากภายใน 2 ชม. PD/QA (เป้า ≥ ${LABEL_TARGET}%)`,
+    "",
+    "",
+    "",
+    "",
+    `งานคุณมิ้นท์ (ไม่ด่วน) (เป้า ≥ ${MINT_TARGET}%)`,
   ]);
   ws.addRow([
     "",
@@ -148,8 +177,15 @@ export async function exportKpiExcel(year: number) {
     "ยังไม่ครบกำหนด",
     "% ทันเวลา",
     "ผล",
+    "ทันเวลา",
+    "หลุด",
+    "ยังไม่ถึงกำหนด",
+    "% ทันเวลา",
+    "ผล",
   ]);
-  ["A2:A3", "B2:F2", "G2:J2", "K2:O2"].forEach((range) => ws.mergeCells(range));
+  ["A2:A3", "B2:F2", "G2:J2", "K2:O2", "P2:T2"].forEach((range) =>
+    ws.mergeCells(range),
+  );
 
   const now = new Date();
   const getBkkMonth = (iso: string) =>
@@ -167,6 +203,8 @@ export async function exportKpiExcel(year: number) {
     wasteFail: 0,
     labelPass: 0,
     labelFail: 0,
+    mintPass: 0,
+    mintFail: 0,
   };
 
   MONTHS.forEach((name, m) => {
@@ -195,9 +233,9 @@ export async function exportKpiExcel(year: number) {
     const wastePct =
       totalA3 > 0 ? Number(((kpiA3 / totalA3) * 100).toFixed(2)) : null;
 
-      // 3. รับฉลากภายใน 2 ชม. (PD/QA) — หักเวลารอไฟล์แล้ว
+    // 3. รับฉลากภายใน 2 ชม. (PD/QA) — หักเวลารอไฟล์แล้ว
     const lOrders = labelOrders.filter((o) => getBkkMonth(o.created_at) === m);
-       const labelOnTime = lOrders.filter(
+    const labelOnTime = lOrders.filter(
       (o) =>
         o.received_at &&
         (o.kpi_excluded ||
@@ -213,6 +251,24 @@ export async function exportKpiExcel(year: number) {
       ? Number(((labelOnTime / labelCounted) * 100).toFixed(1))
       : null;
 
+    // 4. งานคุณมิ้นท์ (ไม่ด่วน)
+    const mKey = `${year}-${String(m + 1).padStart(2, "0")}`;
+    const mJobs = mintJobs
+      .map((j) => {
+        const due = mintDueDate(j.ordered_date, holidays);
+        const end = j.completed_at ? toBkkDay(new Date(j.completed_at)) : today;
+        return { ...j, due, late: end > due };
+      })
+      .filter((j) => j.due.startsWith(mKey));
+    const mintOnTime = mJobs.filter((j) => j.completed_at && !j.late).length;
+    const mintMissed = mJobs.filter(
+      (j) => (j.completed_at && j.late) || (!j.completed_at && j.late),
+    ).length;
+    const mintCounted = mintOnTime + mintMissed;
+    const mintPct = mintCounted
+      ? Math.floor((mintOnTime / mintCounted) * 1000) / 10
+      : null;
+
     const current = year === now.getFullYear() && m === now.getMonth();
     const result = (pct: number | null, passed: boolean) =>
       pct === null
@@ -222,10 +278,12 @@ export async function exportKpiExcel(year: number) {
     const urgentOk = urgentPct !== null && urgentPct >= URGENT_TARGET;
     const wasteOk = wastePct !== null && wastePct < WASTE_TARGET;
     const labelOk = labelPct !== null && labelPct >= LABEL_TARGET;
+    const mintOk = mintPct !== null && mintPct >= MINT_TARGET;
 
     if (urgentPct !== null) count[urgentOk ? "urgentPass" : "urgentFail"]++;
     if (wastePct !== null) count[wasteOk ? "wastePass" : "wasteFail"]++;
     if (labelPct !== null) count[labelOk ? "labelPass" : "labelFail"]++;
+    if (mintPct !== null) count[mintOk ? "mintPass" : "mintFail"]++;
 
     const row = ws.addRow([
       name,
@@ -243,15 +301,22 @@ export async function exportKpiExcel(year: number) {
       lOrders.length - labelCounted,
       labelPct === null ? "-" : labelPct / 100,
       result(labelPct, labelOk),
+      mintOnTime,
+      mintMissed,
+      mJobs.length - mintCounted,
+      mintPct === null ? "-" : mintPct / 100,
+      result(mintPct, mintOk),
     ]);
     row.getCell(5).numFmt = "0.0%";
     row.getCell(9).numFmt = "0.00%";
     row.getCell(14).numFmt = "0.0%";
+    row.getCell(19).numFmt = "0.0%";
 
     for (const [col, pct, ok] of [
       [6, urgentPct, urgentOk],
       [10, wastePct, wasteOk],
       [15, labelPct, labelOk],
+      [20, mintPct, mintOk],
     ] as const) {
       if (pct === null) continue;
       const cell = row.getCell(col);
@@ -280,10 +345,15 @@ export async function exportKpiExcel(year: number) {
     "",
     "",
     `ผ่าน ${count.labelPass} / หลุด ${count.labelFail}`,
+    "",
+    "",
+    "",
+    "",
+    `ผ่าน ${count.mintPass} / หลุด ${count.mintFail}`,
   ]).font = { bold: true };
 
   for (let r = 2; r <= ws.rowCount; r++) {
-    for (let c = 1; c <= 15; c++) {
+    for (let c = 1; c <= 20; c++) {
       const cell = ws.getRow(r).getCell(c);
       cell.border = {
         top: { style: "thin" },

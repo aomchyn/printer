@@ -7,6 +7,7 @@ import {
 } from "@/lib/docxExport";
 import { calculateExcessLabelUsage, mapExcessLabelError } from "@/lib/excessLabel";
 import { resolveExpiryForExcessLot } from "@/lib/excessLabelExpiry";
+import { LABEL_LATE_REASONS, getLateReasonOption } from "@/lib/labelKpiReasons";
 import { loadReportExcess } from "@/lib/paperReportExcess";
 import { getSignatureStoragePath } from "@/lib/signatureStorage";
 import { supabase } from "@/lib/supabase";
@@ -35,6 +36,7 @@ import DigitBox from "../components/DigitBox";
 import { PAPER_TYPES } from "../constants/paperTypes";
 import { WASTE_A3_REASONS, isWasteReasonKpi } from "../constants/wasteReasons";
 import DailyCheckModal from "./DailyCheckModal";
+import MintKpiPanel from "./MintKpiPanel";
 import PaperReportSkeleton from "./skeleton-loading-paper-report";
 import SpecialMonthlySummary from "./SpecialMonthlySummary";
 
@@ -63,6 +65,7 @@ interface ProductRecord {
   default_paper_type?: string | null;
   exp?: string | null;
   expiry_offset_days?: number | null;
+  special_monthly_report_enabled?: boolean | null;
 }
 
 interface ProductMeta {
@@ -137,6 +140,41 @@ export default function PaperReportPage() {
 
   const [showDailyCheck, setShowDailyCheck] = useState(false);
 
+  const [mdOrdered, setMdOrdered] = useState("");
+const [mdRequested, setMdRequested] = useState("");
+const hadMint = useRef(false);
+
+
+  const [nowTs, setNowTs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const formatCountdown = (dueIso?: string | null) => {
+    if (!dueIso) return null;
+    const diffMs = new Date(dueIso).getTime() - nowTs;
+    const isOverdue = diffMs < 0;
+    const absSec = Math.floor(Math.abs(diffMs) / 1000);
+    const days = Math.floor(absSec / 86400);
+    const hours = Math.floor((absSec % 86400) / 3600);
+    const mins = Math.floor((absSec % 3600) / 60);
+    const secs = absSec % 60;
+
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const timeStr =
+      days > 0
+        ? `${days}ว. ${pad(hours)}:${pad(mins)}:${pad(secs)}`
+        : `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+
+    return {
+      isOverdue,
+      isSoon: !isOverdue && diffMs <= 30 * 60 * 1000,
+      label: isOverdue ? `เลย ${timeStr}` : `เหลือ ${timeStr}`,
+    };
+  };
+
   // Accordion state
   const [expandedSections, setExpandedSections] = useState<
     Record<string, boolean>
@@ -183,6 +221,7 @@ export default function PaperReportPage() {
   const [mdUrgentHour, setMdUrgentHour] = useState("");
   const [mdUrgentMinute, setMdUrgentMinute] = useState("");
   const [showWasteReasonDropdown, setShowWasteReasonDropdown] = useState(false);
+  const [companyHolidays, setCompanyHolidays] = useState<Set<string>>(new Set());
 
   const mdUrgentDueAt =
     mdUrgentDate && mdUrgentHour && mdUrgentMinute
@@ -190,6 +229,53 @@ export default function PaperReportPage() {
       : "";
   const [mdProductSearch, setMdProductSearch] = useState("");
   const [showMdDropdown, setShowMdDropdown] = useState(false);
+    const selectedProduct = productsList.find((p) => p.id === mdProduct);
+
+const isMintJob =
+  !editOrderId &&
+  (Boolean(selectedProduct?.special_monthly_report_enabled) ||
+    /(คุณมิ้นท์|มิ้นท์|มิ้น|\bmint\b)/i.test(
+      `${selectedProduct?.name ?? ""} ${mdRemarks}`,
+    ));
+  const isMintNormal = isMintJob && !mdIsUrgent;
+
+   const autoUrgentByMint = useRef(false);
+
+  const isMintLessThan3Workdays =
+    isMintJob &&
+    Boolean(mdOrdered) &&
+    Boolean(mdRequested) &&
+    mdRequested < addWorkdays(mdOrdered, 3, companyHolidays);
+
+  useEffect(() => {
+    if (isMintLessThan3Workdays) {
+      if (!mdIsUrgent) {
+        autoUrgentByMint.current = true;
+        setMdIsUrgent(true);
+        setMdUrgentDate(mdRequested);
+        void Swal.fire({
+          icon: "warning",
+          title: "สลับเป็นงานด่วนอัตโนมัติ",
+          text: "งานคุณมิ้นท์มีระยะเวลาน้อยกว่า 3 วันทำการ กรุณาระบุเวลาที่ต้องการก่อนบันทึก",
+          confirmButtonColor: "#C8102E",
+          confirmButtonText: "รับทราบ",
+        });
+      } else if (autoUrgentByMint.current && mdUrgentDate !== mdRequested) {
+        setMdUrgentDate(mdRequested);
+      }
+      return;
+    }
+
+    // ถ้าเลือก >= 3 วันทำการ และก่อนหน้านี้ระบบเปิดด่วนให้เอง -> ปิดด่วนให้อัตโนมัติ
+    if (autoUrgentByMint.current && mdIsUrgent) {
+      autoUrgentByMint.current = false;
+      setMdIsUrgent(false);
+      setMdUrgentDate("");
+      setMdUrgentHour("");
+      setMdUrgentMinute("");
+    }
+  }, [isMintLessThan3Workdays, mdIsUrgent, mdRequested, mdUrgentDate]);
+    
 
   const manualDepartmentOptions = useMemo<Department[]>(() => {
     if (
@@ -307,6 +393,15 @@ export default function PaperReportPage() {
     checkAccess();
   }, []);
 
+  function addWorkdays(ordered: string, days: number, holidays: ReadonlySet<string>) {
+  const d = new Date(`${ordered}T00:00:00Z`);
+  for (let n = 0; n < days; ) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (d.getUTCDay() !== 0 && !holidays.has(d.toISOString().slice(0, 10))) n++;
+  }
+  return d.toISOString().slice(0, 10);
+}
+
   async function fetchOrders() {
     setIsLoadingOrders(true);
     setOrdersError(null);
@@ -319,7 +414,7 @@ export default function PaperReportPage() {
       while (fgHasMore) {
         const { data } = await supabase
           .from("fgcode")
-          .select("id, name, qty_per_a3, default_paper_type, exp, expiry_offset_days")
+          .select("id, name, qty_per_a3, default_paper_type, exp, expiry_offset_days,special_monthly_report_enabled")
           .range(fgFrom, fgFrom + PAGE_SIZE - 1);
         if (data && data.length > 0) {
           allFgData = [...allFgData, ...data];
@@ -328,6 +423,12 @@ export default function PaperReportPage() {
           fgHasMore = false;
         }
       }
+      const { data: holidayRows } = await supabase
+  .from("company_holidays")
+  .select("holiday_date");
+if (holidayRows) {
+  setCompanyHolidays(new Set(holidayRows.map((h) => h.holiday_date)));
+}
 
       const sorted = [...allFgData].sort((a, b) =>
         (a.name || "").localeCompare(b.name || ""),
@@ -540,8 +641,8 @@ export default function PaperReportPage() {
             timeZone: "Asia/Bangkok",
           })
         : "";
-      const isToday = entryDate === todayStr;
-      if (isToday) {
+   const isToday = entryDate === todayStr;
+if (isToday ) {
         const department = o.department
           ? o.department.split(" ")[0]
           : "หน่วยงานอื่นๆ";
@@ -599,6 +700,14 @@ export default function PaperReportPage() {
 
     return { byPaperType: grouped, totalTarget };
   }, [rawOrders, productsList]);
+
+  const pendingUrgentOrders = useMemo(() => {
+  return printOrders
+    .filter((g) => g.entries.some((e) => e.is_urgent && !e.completed_at))
+    .sort((a, b) =>
+      (a.urgent_due_at || "9999").localeCompare(b.urgent_due_at || "9999"),
+    );
+}, [printOrders]);
 
   // --- Weekly Summary (Per Department) ---
   const weeklySummary = useMemo(() => {
@@ -705,6 +814,7 @@ export default function PaperReportPage() {
     );
   }, [printOrders]);
 
+
   const closeManualModal = () => {
     setShowManualModal(false);
     setEditReportId(null);
@@ -728,6 +838,8 @@ export default function PaperReportPage() {
     setMdUrgentHour("");
     setMdUrgentMinute("");
     setShowWasteReasonDropdown(false);
+setMdOrdered(""); setMdRequested(""); hadMint.current = false; autoUrgentByMint.current = false;
+
   };
 
   const handleDeleteOrderGroup = async (group: DashboardOrderGroup) => {
@@ -753,6 +865,9 @@ export default function PaperReportPage() {
         },
       );
       if (repErr) throw repErr;
+      const { error: mintDelError } = await supabase.from("mint_kpi_jobs")
+  .delete().in("paper_report_id", idsToDelete);
+if (mintDelError) throw mintDelError;
 
       Swal.fire({
         icon: "success",
@@ -772,23 +887,120 @@ export default function PaperReportPage() {
     }
   };
 
-  const completeUrgent = async (group: DashboardOrderGroup) => {
-    const ids = group.entries
-      .filter((e) => e.is_urgent && !e.completed_at)
-      .map((e) => e.id);
-    const confirm = await Swal.fire({
-      title: "ยืนยันว่างานด่วนเสร็จแล้ว?",
-      text: group.lotName,
-      icon: "question",
-      showCancelButton: true,
-      confirmButtonText: "ยืนยัน",
-      cancelButtonText: "ปิด",
-    });
-    if (!confirm.isConfirmed) return;
+    const completeUrgent = async (group: DashboardOrderGroup) => {
+    const pendingEntries = group.entries.filter(
+      (e) => e.is_urgent && !e.completed_at,
+    );
+    const ids = pendingEntries.map((e) => e.id);
+    if (ids.length === 0) return;
+
+    const now = new Date();
+    const earliestDue = pendingEntries
+      .map((e) => (e.urgent_due_at ? new Date(e.urgent_due_at) : null))
+      .filter((d): d is Date => Boolean(d))
+      .sort((a, b) => a.getTime() - b.getTime())[0];
+
+    // เช็คระดับนาที (ไม่ให้เกินวินาที 00 ของนาทีเดียวกันแล้วถูกตีเป็นสาย)
+    const isLate = earliestDue
+      ? Math.floor(now.getTime() / 60000) >
+        Math.floor(earliestDue.getTime() / 60000)
+      : false;
+
+    let kpiLateReason: string | null = null;
+    let kpiLateNote: string | null = null;
+    let kpiExcluded = false;
+
+    if (isLate) {
+      const excludedOptions = LABEL_LATE_REASONS.filter(
+        (r) => r.excludeFromKpi,
+      )
+        .map((r) => `<option value="${r.code}">${r.label}</option>`)
+        .join("");
+
+      const countedOptions = LABEL_LATE_REASONS.filter(
+        (r) => !r.excludeFromKpi,
+      )
+        .map((r) => `<option value="${r.code}">${r.label}</option>`)
+        .join("");
+
+      const { value: formValues, isConfirmed } = await Swal.fire({
+        title: "งานด่วนเสร็จเลยกำหนด",
+        html: `
+          <div style="text-align:left;font-size:13px;display:flex;flex-direction:column;gap:10px;">
+            <p style="color:#5F6B70;margin:0;">Lot: <b>${group.lotName}</b></p>
+            <div>
+              <label style="display:block;font-weight:700;margin-bottom:4px;">เหตุผลที่เสร็จช้า *</label>
+              <select id="ur-reason" style="width:100%;padding:8px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;">
+                <option value="">-- เลือกเหตุผล --</option>
+                <optgroup label="ไม่นับหลุด KPI (ยกเว้น KPI)">
+                  ${excludedOptions}
+                </optgroup>
+                <optgroup label="นับหลุด KPI">
+                  ${countedOptions}
+                </optgroup>
+              </select>
+            </div>
+            <div>
+              <label style="display:block;font-weight:700;margin-bottom:4px;">รายละเอียดเพิ่มเติม</label>
+              <input id="ur-note" type="text" placeholder="ระบุรายละเอียด..." style="width:100%;padding:8px;border:1px solid #CBD5E1;border-radius:8px;box-sizing:border-box;" />
+            </div>
+          </div>
+        `,
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonText: "ยืนยันปิดงาน",
+        cancelButtonText: "ยกเลิก",
+        confirmButtonColor: "#008C78",
+        preConfirm: () => {
+          const code = (
+            document.getElementById("ur-reason") as HTMLSelectElement
+          ).value;
+          const note = (
+            document.getElementById("ur-note") as HTMLInputElement
+          ).value.trim();
+
+          const option = getLateReasonOption(code);
+          if (!option) {
+            Swal.showValidationMessage("กรุณาเลือกเหตุผลที่เสร็จช้า");
+            return false;
+          }
+          if (option.requireNote && !note) {
+            Swal.showValidationMessage("กรุณาระบุรายละเอียดเพิ่มเติม");
+            return false;
+          }
+          return {
+            reason: option.code,
+            note: note || null,
+            excluded: option.excludeFromKpi,
+          };
+        },
+      });
+      if (!isConfirmed || !formValues) return;
+      kpiLateReason = formValues.reason;
+      kpiLateNote = formValues.note;
+      kpiExcluded = formValues.excluded;
+    } else {
+      const confirm = await Swal.fire({
+        title: "ยืนยันว่างานด่วนเสร็จแล้ว?",
+        text: group.lotName,
+        icon: "question",
+        showCancelButton: true,
+        confirmButtonText: "ยืนยัน",
+        cancelButtonText: "ปิด",
+      });
+      if (!confirm.isConfirmed) return;
+    }
+
     const { error } = await supabase
       .from("paper_reports")
-      .update({ completed_at: new Date().toISOString() })
+      .update({
+        completed_at: now.toISOString(),
+        kpi_late_reason: kpiLateReason,
+        kpi_late_note: kpiLateNote,
+        kpi_excluded: kpiExcluded,
+      })
       .in("id", ids);
+
     if (error) {
       Swal.fire({
         icon: "error",
@@ -800,29 +1012,105 @@ export default function PaperReportPage() {
     fetchOrders();
   };
 
-  const renderUrgentDone = (group: DashboardOrderGroup) => {
+    const undoUrgent = async (group: DashboardOrderGroup) => {
+    const doneIds = group.entries
+      .filter((e) => e.is_urgent && e.completed_at)
+      .map((e) => e.id);
+    if (doneIds.length === 0) return;
+
+    const confirm = await Swal.fire({
+      title: "ย้อนกลับสถานะงานด่วน?",
+      text: `ต้องการเปลี่ยน Lot: ${group.lotName} กลับเป็น "ยังไม่เสร็จ" หรือไม่`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "ย้อนกลับ",
+      cancelButtonText: "ยกเลิก",
+      confirmButtonColor: "#C8102E",
+    });
+    if (!confirm.isConfirmed) return;
+
+    const { error } = await supabase
+      .from("paper_reports")
+      .update({
+        completed_at: null,
+        kpi_late_reason: null,
+        kpi_late_note: null,
+        kpi_excluded: false,
+      })
+      .in("id", doneIds);
+
+    if (error) {
+      Swal.fire({
+        icon: "error",
+        title: "ย้อนกลับไม่สำเร็จ",
+        text: error.message,
+      });
+      return;
+    }
+    fetchOrders();
+  };
+
+   const renderUrgentDone = (group: DashboardOrderGroup) => {
     const urgent = group.entries.filter((e) => e.is_urgent);
     if (urgent.length === 0) return null;
+
     if (urgent.every((e) => e.completed_at)) {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#00B398]/30 bg-[#E6F8F4] px-2.5 py-1 text-[12px] font-bold text-[#008C78]">
-          <CheckCircle2 className="h-4 w-4" />
-          เสร็จแล้ว
-        </span>
+        <div className="inline-flex items-center gap-1.5 flex-wrap">
+          <span className="inline-flex items-center gap-1 rounded-full border border-[#00B398]/30 bg-[#E6F8F4] px-2.5 py-0.5 text-[11px] font-bold text-[#008C78]">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            เสร็จแล้ว
+          </span>
+          <button
+            type="button"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              void undoUrgent(group);
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-[#D9E1E2] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#5F6B70] hover:border-[#C8102E]/40 hover:bg-[#FCEAEC] hover:text-[#C8102E] transition-colors cursor-pointer"
+            title="ย้อนกลับเป็นยังไม่เสร็จ"
+          >
+            <RotateCcw className="h-3 w-3" />
+            ย้อนกลับ
+          </button>
+        </div>
       );
     }
+
+    const earliestDue = urgent
+      .filter((e) => !e.completed_at && e.urgent_due_at)
+      .map((e) => e.urgent_due_at as string)
+      .sort()[0];
+    const countdown = formatCountdown(earliestDue);
+
     return (
-      <button
-        type="button"
-        onClick={(ev) => {
-          ev.stopPropagation();
-          void completeUrgent(group);
-        }}
-        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#008C78] px-3 py-1.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#007362] active:scale-95"
-      >
-        <CheckCircle2 className="h-4 w-4" />
-        กดเมื่องานเสร็จ
-      </button>
+      <div className="inline-flex items-center gap-1.5 flex-wrap">
+        {countdown && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums border ${
+              countdown.isOverdue
+                ? "bg-[#C8102E] text-white border-[#C8102E] animate-pulse"
+                : countdown.isSoon
+                  ? "bg-[#FFF4E5] text-[#B25E00] border-[#F59E0B]/40"
+                  : "bg-[#EAF3FC] text-[#0057B8] border-[#0057B8]/20"
+            }`}
+          >
+            <span>{countdown.isOverdue ? "⏰" : "⏳"}</span>
+            {countdown.label}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={(ev) => {
+            ev.stopPropagation();
+            void completeUrgent(group);
+          }}
+          className="inline-flex items-center gap-1 rounded-full border border-[#008C78]/25 bg-white px-3 py-1 text-[11px] font-bold text-[#008C78] shadow-xs transition hover:bg-[#008C78] hover:text-white active:scale-95 cursor-pointer"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          เสร็จงาน
+        </button>
+      </div>
     );
   };
 
@@ -932,6 +1220,18 @@ export default function PaperReportPage() {
         : "",
     };
 
+    const { data: mint, error: mintError } = await supabase.from("mint_kpi_jobs")
+  .select("ordered_date, requested_date")
+  .eq("paper_report_id", manualEntry.id).maybeSingle();
+if (mintError) return void Swal.fire("เปิดแก้ไขไม่ได้", mintError.message, "error");
+setMdOrdered(mint?.ordered_date ?? "");
+setMdRequested(mint?.requested_date ?? "");
+editOriginalValues.current.ordered = mint?.ordered_date ?? "";
+editOriginalValues.current.requested = mint?.requested_date ?? "";
+hadMint.current = Boolean(mint);
+
+// ใน handleManualDeduct หลังเช็คข้อมูลไม่ครบ
+
     setShowManualModal(true);
   };
 
@@ -948,6 +1248,11 @@ export default function PaperReportPage() {
         );
         return;
       }
+      if (isMintNormal && (!editReportId || hadMint.current) &&
+    (!mdOrdered || !mdRequested || mdRequested < mdOrdered)) {
+  Swal.fire("ข้อมูลไม่ครบ", "ระบุวันที่สั่ง และวันที่ต้องการ (ไม่ก่อนวันสั่ง)", "warning");
+  return;
+}
       if (!mdTargetQty || Number(mdTargetQty) <= 0) {
         const confirm = await Swal.fire({
           title: "ไม่ได้ระบุจำนวนชิ้นที่สั่ง",
@@ -1073,7 +1378,9 @@ export default function PaperReportPage() {
           mdLot === orig.lot &&
           mdDept === orig.dept &&
           (mdIsUrgent ? "true" : "false") === (orig.isUrgent || "false") &&
-          (mdUrgentDueAt || "") === (orig.urgentDueAt || "");
+                   (mdUrgentDueAt || "") === (orig.urgentDueAt || "") &&
+          mdOrdered === (orig.ordered || "") &&
+          mdRequested === (orig.requested || "");
 
         if (noChanges) {
           Swal.fire({
@@ -1410,6 +1717,17 @@ ${usage.excessUsed > 0 ? `<div style="margin:8px 0;border:2px solid #F1C400;bord
           });
         if (txErr) throw txErr;
       }
+      const mintId = editReportId || targetReportId;
+if (isMintNormal && mdOrdered && mdRequested) {
+  const { error } = await supabase.from("mint_kpi_jobs").upsert({
+    paper_report_id: mintId, ordered_date: mdOrdered, requested_date: mdRequested,
+    lot_number: mdLot, product_id: mdProduct, department: mdDept,
+  });
+  if (error) alert("ตัดสต็อคแล้ว แต่บันทึกวันที่ KPI ไม่สำเร็จ กดแก้ไขรายการเพื่อใส่ใหม่: " + error.message);
+} else if (hadMint.current) {
+  const { error } = await supabase.from("mint_kpi_jobs").delete().eq("paper_report_id", mintId);
+  if (error) alert(error.message);
+}
       closeManualModal();
       fetchOrders();
     } catch (err) {
@@ -2159,6 +2477,56 @@ ${usage.excessUsed > 0 ? `<div style="margin:8px 0;border:2px solid #F1C400;bord
         ) : (
           <>
             {/* ── Daily Summary (New Layout) ── */}
+            {pendingUrgentOrders.length > 0 && (
+  <div className="mb-6 bg-[#FCEAEC] border border-[#C8102E]/30 rounded-xl shadow-sm overflow-hidden">
+    <div className="bg-[#C8102E] px-5 py-3 flex justify-between items-center text-white">
+      <div className="flex items-center gap-2">
+        <span className="text-[16px]">🚨</span>
+        <h2 className="font-bold text-[15px]">
+          งานด่วนค้าง (ยังไม่เสร็จ)
+        </h2>
+      </div>
+      <span className="bg-white/20 px-3 py-1 rounded-full text-[13px] font-bold">
+        {pendingUrgentOrders.length} งาน
+      </span>
+    </div>
+    <div className="divide-y divide-[#C8102E]/15 bg-white">
+      {pendingUrgentOrders.map((order) => (
+        <div
+          key={order.id}
+          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FCEAEC]/30 transition-colors"
+        >
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-bold text-[14px] text-[#101820]">
+                {order.lotName}
+              </span>
+              <span className="text-[11px] font-bold text-[#5F6B70] bg-[#F0F3F4] px-2 py-0.5 rounded">
+                {order.department}
+              </span>
+              {order.urgent_due_at && (
+                <span className="text-[11px] text-[#C8102E] font-medium">
+                  กำหนด:{" "}
+                  {new Date(order.urgent_due_at).toLocaleString("th-TH", {
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}{" "}
+                  น.
+                </span>
+              )}
+            </div>
+            <div className="text-[12px] text-[#5F6B70] mt-0.5">
+              {order.productName} • เป้าหมาย {order.targetQty.toLocaleString()} ชิ้น
+            </div>
+          </div>
+          <div className="shrink-0">{renderUrgentDone(order)}</div>
+        </div>
+      ))}
+    </div>
+  </div>
+)}
             <div className="mb-10">
               <div className="flex items-center gap-2 mb-4">
                 <span className="text-[18px]">📝</span>
@@ -2659,7 +3027,7 @@ ${usage.excessUsed > 0 ? `<div style="margin:8px 0;border:2px solid #F1C400;bord
             </div>
           </>
         )}
-
+<MintKpiPanel revision={monthlyRevision} />
         <SpecialMonthlySummary
           allowed={accessStatus === "allowed"}
           revision={monthlyRevision}
@@ -3461,17 +3829,19 @@ ${usage.excessUsed > 0 ? `<div style="margin:8px 0;border:2px solid #F1C400;bord
                   </label>
                   <button
                     type="button"
-                    onClick={() =>
-                      setMdIsUrgent((prev) => {
-                        const next = !prev;
-                        if (!next) {
-                          setMdUrgentDate("");
-                          setMdUrgentHour("");
-                          setMdUrgentMinute("");
-                        }
-                        return next;
-                      })
-                    }
+                  onClick={() => {
+  autoUrgentByMint.current = false;
+  setMdIsUrgent((prev) => {
+    const next = !prev;
+    if (!next) {
+      setMdUrgentDate("");
+      setMdUrgentHour("");
+      setMdUrgentMinute("");
+    }
+    return next;
+  });
+}}
+                  
                     className={`w-full flex items-center justify-between rounded-lg border px-3 py-2.5 text-[13px] font-bold transition-colors ${
                       mdIsUrgent
                         ? "bg-[#FCEAEC] border-[#C8102E]/40 text-[#C8102E]"
@@ -3549,6 +3919,64 @@ ${usage.excessUsed > 0 ? `<div style="margin:8px 0;border:2px solid #F1C400;bord
                     </fieldset>
                   )}
                 </div>
+{isMintJob && (
+  <div className="space-y-2">
+    <div className="grid grid-cols-2 gap-4">
+      <label className="text-[13px] font-bold">
+        วันที่สั่ง *
+        <input
+          type="date"
+          value={mdOrdered}
+          max={new Date().toLocaleDateString("en-CA", {
+            timeZone: "Asia/Bangkok",
+          })}
+          onChange={(e) => setMdOrdered(e.target.value)}
+          disabled={mdIsUrgent}
+          className={`w-full rounded-lg border p-2 ${
+            mdIsUrgent ? "bg-[#F0F3F4] text-[#8A9498] cursor-not-allowed" : ""
+          }`}
+        />
+      </label>
+      <label className="text-[13px] font-bold">
+        ต้องการวันไหน *
+        <input
+          type="date"
+          value={mdRequested}
+          min={mdOrdered}
+          onChange={(e) => setMdRequested(e.target.value)}
+          disabled={mdIsUrgent}
+          className={`w-full rounded-lg border p-2 ${
+            mdIsUrgent ? "bg-[#F0F3F4] text-[#8A9498] cursor-not-allowed" : ""
+          }`}
+        />
+      </label>
+    </div>
+
+    {mdIsUrgent && (
+      <div className="flex items-center justify-between gap-2 rounded-lg bg-[#FCEAEC] px-3 py-2">
+        <p className="text-[12px] font-bold text-[#C8102E]">
+          {isMintLessThan3Workdays
+            ? "น้อยกว่า 3 วันทำการ สลับเป็นงานด่วนอัตโนมัติ"
+            : "เลือกเป็นงานด่วนแล้ว"}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            autoUrgentByMint.current = false;
+            setMdIsUrgent(false);
+            setMdRequested("");
+            setMdUrgentDate("");
+            setMdUrgentHour("");
+            setMdUrgentMinute("");
+          }}
+          className="shrink-0 rounded-md border border-[#C8102E]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#C8102E] hover:bg-[#FFF5F6]"
+        >
+          ปรับวันที่
+        </button>
+      </div>
+    )}
+  </div>
+)}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[13px] font-bold text-[#5F6B70] mb-1.5">
