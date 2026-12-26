@@ -9,6 +9,7 @@ import {
   planGoodPaperTransaction,
   type ExcessAvailabilityLedgerRow,
 } from "@/lib/excessLabel";
+import { excessLot, isFrontLabel } from "@/lib/frontLabel";
 import { workingMsBetween } from "@/lib/labelCountdown";
 
 import { getLateReasonOption } from "@/lib/labelKpiReasons";
@@ -1236,7 +1237,7 @@ setDue({
         setExcessAvailableWarning(false);
       } else {
         departmentAllowed = true;
-        const orderLot = String(order.lot_number || "").trim();
+const orderLot = excessLot(order.product_name, order.lot_number);
         const orderKey = {
           product_id: order.product_id,
           lot_number: orderLot,
@@ -1405,13 +1406,14 @@ setDue({
       0,
       10,
     );
-    const datesDiffer =
-      (Boolean(excessAvailabilityPlan.productionDate) &&
-        Boolean(orderProductionDate) &&
-        excessAvailabilityPlan.productionDate !== orderProductionDate) ||
-      (Boolean(excessAvailabilityPlan.expiryDate) &&
-        Boolean(orderExpiryDate) &&
-        excessAvailabilityPlan.expiryDate !== orderExpiryDate);
+   const datesDiffer =
+  !isFrontLabel(reconcilingOrder.product_name) &&
+  ((Boolean(excessAvailabilityPlan.productionDate) &&
+    Boolean(orderProductionDate) &&
+    excessAvailabilityPlan.productionDate !== orderProductionDate) ||
+    (Boolean(excessAvailabilityPlan.expiryDate) &&
+      Boolean(orderExpiryDate) &&
+      excessAvailabilityPlan.expiryDate !== orderExpiryDate));
        const excessAllowed = excessAvailabilityPlan.departmentAllowed;
     const rawExcessBoxPlan = getExcessBoxPlan({
       excessUsed: usage.excessUsed,
@@ -1687,7 +1689,7 @@ setDue({
       if (reverseError) throw reverseError;
       ledgerTouched = true;
 
-      const latestLot = String(reconcilingOrder.lot_number || "").trim();
+const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_number);
       const { data: latestStock, error: stockError } = await supabase
         .from("excess_label_stock")
         .select("quantity,production_date,expiry_date")

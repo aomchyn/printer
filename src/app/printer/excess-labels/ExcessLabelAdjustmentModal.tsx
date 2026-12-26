@@ -1,21 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import Swal from "sweetalert2";
-import { PackageCheck, PackagePlus, X } from "lucide-react";
-import Modal from "../components/Modal";
 import {
   resolveExpiryForExcessLot,
   type ResolveExpiryForExcessLotResult,
 } from "@/lib/excessLabelExpiry";
-import { fieldStateClass } from "@/lib/excessLabelUi";
-import { parseCalendarDate } from "@/lib/productDate";
-import { formatProductDate } from "@/lib/productPrinting";
+import DateField from "../components/DateField";
 import {
   buildSignedChange,
   computeRemaining,
   parseQuantityInput,
 } from "@/lib/excessLabelQuantity";
+import { fieldStateClass } from "@/lib/excessLabelUi";
+import { FRONT_LOT, isFrontLabel } from "@/lib/frontLabel";
+import { parseCalendarDate } from "@/lib/productDate";
+import { formatProductDate } from "@/lib/productPrinting";
+import { PackageCheck, PackagePlus, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Swal from "sweetalert2";
+import Modal from "../components/Modal";
 
 const AppSwal = Swal.mixin({
   confirmButtonColor: "#0057B8",
@@ -281,6 +283,7 @@ export default function ExcessLabelAdjustmentModal({
   const selectedProduct = products.find(
     (product) => product.id === form.productId,
   );
+  const isFrontNew = mode === "new" && isFrontLabel(selectedProduct?.name);
   const productValidation = useMemo(() => {
     if (!selectedProduct) return null;
     return resolveExpiryForExcessLot({
@@ -314,7 +317,7 @@ export default function ExcessLabelAdjustmentModal({
     mode === "new"
       ? buildSignedChange("add", quantity)
       : buildSignedChange(direction, quantity);
-  const trimmedLot = form.lotNumber.trim();
+ const trimmedLot = isFrontNew ? FRONT_LOT : form.lotNumber.trim();
   const existingBucket = useMemo(() => {
     if (!form.productId || !trimmedLot) return null;
     return (
@@ -670,8 +673,8 @@ export default function ExcessLabelAdjustmentModal({
                   ref={(element) => {
                     fieldRefs.current.lot = element;
                   }}
-                  value={form.lotNumber}
-                  readOnly={mode === "row"}
+               value={isFrontNew ? FRONT_LOT : form.lotNumber}
+                  readOnly={mode === "row" || isFrontNew}
                   onChange={(event) => setField("lotNumber", event.target.value)}
                   onBlur={() =>
                     setTouched((current) => ({ ...current, lot: true }))
@@ -681,11 +684,14 @@ export default function ExcessLabelAdjustmentModal({
                       required: mode === "new",
                       filled: Boolean(trimmedLot),
                       invalid: Boolean(touched.lot && errors.lot),
-                      locked: mode === "row",
+                      locked: mode === "row" || isFrontNew,
                     },
                   )}`}
                   placeholder="เลขล็อต"
                 />
+                {isFrontNew && (
+  <p className="mt-1 text-xs text-slate-500">ฉลาก Front ไม่ต้องคีย์ล็อต</p>
+)}
                 {touched.lot && errors.lot && (
                   <p className="mt-1 text-xs text-[#C8102E]">{errors.lot}</p>
                 )}
@@ -704,17 +710,16 @@ export default function ExcessLabelAdjustmentModal({
                     </span>
                   )}
                 </label>
-                <input
+                <DateField
                   ref={(element) => {
                     fieldRefs.current.productionDate = element;
                   }}
-                  type="date"
                   value={form.productionDate}
                   readOnly={mode === "row"}
-                  onChange={(event) =>
+                  onChange={(productionDate) =>
                     setForm((current) => ({
                       ...current,
-                      productionDate: event.target.value,
+                      productionDate,
                       manualExpiry: false,
                       manualExpiryDate: "",
                     }))
@@ -754,30 +759,27 @@ export default function ExcessLabelAdjustmentModal({
                 )}
               </label>
               {mode === "row" ? (
-                <input
+              <input
                   ref={(element) => {
                     fieldRefs.current.expiryDate = element;
                   }}
                   value={formatDate(expiryDate)}
                   readOnly
-                  className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors ${fieldStateClass(
-                    {
-                      required: false,
-                      filled: Boolean(expiryDate),
-                      invalid: Boolean(touched.expiryDate && errors.expiryDate),
-                      locked: true,
-                    },
-                  )}`}
+                  className={"w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors " + fieldStateClass({
+                    required: false,
+                    filled: Boolean(expiryDate),
+                    invalid: Boolean(touched.expiryDate && errors.expiryDate),
+                    locked: true,
+                  })}
                 />
               ) : form.manualExpiry ? (
-                <input
+                <DateField
                   ref={(element) => {
                     fieldRefs.current.expiryDate = element;
                   }}
-                  type="date"
                   value={form.manualExpiryDate}
-                  onChange={(event) =>
-                    setField("manualExpiryDate", event.target.value)
+                  onChange={(value) =>
+                    setField("manualExpiryDate", value)
                   }
                   onBlur={() =>
                     setTouched((current) => ({
