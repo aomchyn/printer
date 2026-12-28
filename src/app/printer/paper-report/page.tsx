@@ -7,7 +7,9 @@ import {
 } from "@/lib/docxExport";
 import { calculateExcessLabelUsage, mapExcessLabelError } from "@/lib/excessLabel";
 import { resolveExpiryForExcessLot } from "@/lib/excessLabelExpiry";
+import { LABEL_LIMIT_MS, workingMsBetween } from "@/lib/labelCountdown";
 import { LABEL_LATE_REASONS, getLateReasonOption } from "@/lib/labelKpiReasons";
+import { promptLateReason } from "@/lib/lateReason";
 import { loadReportExcess } from "@/lib/paperReportExcess";
 import { getSignatureStoragePath } from "@/lib/signatureStorage";
 import { supabase } from "@/lib/supabase";
@@ -35,6 +37,7 @@ import Swal from "sweetalert2";
 import DigitBox from "../components/DigitBox";
 import { PAPER_TYPES } from "../constants/paperTypes";
 import { WASTE_A3_REASONS, isWasteReasonKpi } from "../constants/wasteReasons";
+import type { OrderInterface } from "../dashboard/page";
 import DailyCheckModal from "./DailyCheckModal";
 import MintKpiPanel from "./MintKpiPanel";
 import PaperReportSkeleton from "./skeleton-loading-paper-report";
@@ -97,6 +100,7 @@ interface PaperReportRecord {
   completed_at?: string | null;
   waste_a3_reason?: string | null;
   waste_a3_is_kpi?: boolean | null;
+  kpi_manual?: boolean;
 }
 
 interface PaperReportEntry extends PaperReportRecord {
@@ -464,6 +468,12 @@ if (holidayRows) {
           hasMore = false;
         }
       }
+
+const { data: kpiRows, error: kpiErr } = await supabase
+  .from("label_manual_kpi_jobs").select("id").eq("archived", false);
+if (kpiErr) throw kpiErr;
+const kpiIds = new Set(kpiRows.map((r) => String(r.id)));
+allData = allData.map((o) => ({ ...o, kpi_manual: kpiIds.has(String(o.id)) }));
 
       const groupedOrders = new Map<string, DashboardOrderGroup>();
 
@@ -1050,9 +1060,65 @@ if (mintDelError) throw mintDelError;
     fetchOrders();
   };
 
+  const saveManual = async (ids: string[], values: object) => {
+  const { error } = await supabase.from("paper_reports").update(values).in("id", ids);
+  if (error) return void Swal.fire("บันทึกไม่สำเร็จ", error.message, "error");
+  fetchOrders();
+};
+
+const renderManualKpi = (group: DashboardOrderGroup) => {
+  const entries = group.entries.filter((e) => e.kpi_manual);
+  if (entries.length === 0) return null;
+  const pending = entries.filter((e) => !e.completed_at);
+  const btn = "rounded-full border bg-white px-3 py-1 text-[11px] font-bold cursor-pointer";
+
+  if (pending.length === 0) {
+    return (
+      <button type="button" className={`${btn} text-[#5F6B70]`}
+        onClick={async () => {
+          const ok = await Swal.fire({ title: "ย้อนกลับเป็นยังไม่เสร็จ?", showCancelButton: true });
+          if (ok.isConfirmed) await saveManual(entries.map((e) => e.id), {
+            completed_at: null, kpi_late_reason: null, kpi_late_note: null, kpi_excluded: false,
+          });
+        }}>
+        ✅ เสร็จแล้ว · ย้อนกลับ
+      </button>
+    );
+  }
+
+  const elapsed = Math.max(...pending.map((e) =>
+    workingMsBetween(Date.parse(e.created_at!), nowTs, companyHolidays)));
+  const late = elapsed > LABEL_LIMIT_MS;
+
+  return (
+    <button type="button" className={`${btn} ${late ? "text-[#C8102E]" : "text-[#008C78]"}`}
+      onClick={async () => {
+        let reason: Awaited<ReturnType<typeof promptLateReason>> = null;
+        if (late) {
+          reason = await promptLateReason({ is_urgent: false } as OrderInterface, "ยืนยันปิดงาน");
+          if (!reason) return;
+        } else {
+          const ok = await Swal.fire({ title: "ยืนยันว่างานเสร็จแล้ว?", showCancelButton: true });
+          if (!ok.isConfirmed) return;
+        }
+        await saveManual(pending.map((e) => e.id), {
+          completed_at: new Date().toISOString(),
+          kpi_late_reason: reason?.code ?? null,
+          kpi_late_note: reason?.note || null,
+          kpi_excluded: reason?.excludeFromKpi ?? false,
+        });
+      }}>
+      {late ? "⏰ เกิน 2 ชม." : `⏳ เหลือ ${Math.ceil((LABEL_LIMIT_MS - elapsed) / 60000)} นาที`} · เสร็จงาน
+    </button>
+  );
+};
+
+
    const renderUrgentDone = (group: DashboardOrderGroup) => {
     const urgent = group.entries.filter((e) => e.is_urgent);
-    if (urgent.length === 0) return null;
+  const manualPending = group.entries.some((e) => e.kpi_manual && !e.completed_at);
+    if (urgent.length === 0 || (manualPending && urgent.every((e) => e.completed_at)))
+      return renderManualKpi(group);
 
     if (urgent.every((e) => e.completed_at)) {
       return (

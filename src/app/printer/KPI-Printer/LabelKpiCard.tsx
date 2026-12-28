@@ -26,6 +26,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { fetchManualKpiRows } from "./fetchManualKpiRows";
 
 const COUNTDOWN_START = Date.parse("2026-12-24T08:10:00+07:00");
 const TARGET_PERCENT = 98;
@@ -123,7 +124,8 @@ export default function LabelKpiCard({
           !o.is_urgent && // งานด่วนวัดที่ KPI งานด่วน
           /^(PD|QA)/i.test(o.created_by_department?.trim() ?? ""),
       );
-      setYearRows(filtered);
+     const manual = await fetchManualKpiRows(year).catch((e) => { console.error(e); return []; });
+setYearRows([...filtered, ...manual]);
       setLoading(false);
     };
 

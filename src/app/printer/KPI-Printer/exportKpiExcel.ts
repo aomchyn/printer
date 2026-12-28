@@ -2,6 +2,7 @@ import { getEffectiveWorkingMs } from "@/lib/labelTimer";
 import { supabase } from "@/lib/supabase";
 import ExcelJS from "exceljs";
 import { fetchKpiRows } from "./fetchKpiRows";
+import { fetchManualKpiRows } from "./fetchManualKpiRows";
 
 const URGENT_TARGET = 95; // ผ่านเมื่อ >= 95%
 const WASTE_TARGET = 1; // ผ่านเมื่อ < 1%
@@ -119,6 +120,7 @@ export async function exportKpiExcel(year: number) {
     supabase.from("mint_kpi_jobs").select("ordered_date, completed_at"),
   ]);
   if (mintRes.error) throw mintRes.error;
+  const allLabels = [...labelOrders, ...(await fetchManualKpiRows(year))];
   const mintJobs = (mintRes.data ?? []) as MintJob[];
   const today = toBkkDay(new Date());
 
@@ -234,7 +236,7 @@ export async function exportKpiExcel(year: number) {
       totalA3 > 0 ? Number(((kpiA3 / totalA3) * 100).toFixed(2)) : null;
 
     // 3. รับฉลากภายใน 2 ชม. (PD/QA) — หักเวลารอไฟล์แล้ว
-    const lOrders = labelOrders.filter((o) => getBkkMonth(o.created_at) === m);
+    const lOrders = allLabels.filter((o) => getBkkMonth(o.created_at) === m);
     const labelOnTime = lOrders.filter(
       (o) =>
         o.received_at &&
