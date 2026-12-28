@@ -4132,7 +4132,7 @@ if (isMintNormal && mdOrdered && mdRequested) {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
+                            <div className="space-y-4">
                   <div>
                     <label className="block text-[13px] font-bold text-[#5F6B70] mb-1.5">
                       ชิ้นเสีย{" "}
@@ -4161,16 +4161,15 @@ if (isMintNormal && mdOrdered && mdRequested) {
                         (ถ้ามี)
                       </span>
                     </label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={isMintJob ? 4 : 2}
                       value={mdRemarks}
                       onChange={(e) => setMdRemarks(e.target.value)}
-                      className="w-full border border-[#D9E1E2] rounded-lg p-2.5 text-[13px] text-[#101820] bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-[#C8102E]"
+                      className="w-full border border-[#D9E1E2] rounded-lg p-2.5 text-[13px] leading-relaxed text-[#101820] bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-[#C8102E] resize-y"
                       placeholder="ระบุหมายเหตุ (ถ้ามี)"
                     />
                   </div>
-                </div>
-                {(Number(mdWasteQty) || 0) > 0 && (
+                                  {(Number(mdWasteQty) || 0) > 0 && (
                   <div>
                     <label
                       className={`block text-[13px] font-bold uppercase tracking-wider mb-1.5 ${!mdWasteQtyRemark.trim() ? "text-[#C8102E]" : "text-[#5F6B70]"}`}
@@ -4198,6 +4197,7 @@ if (isMintNormal && mdOrdered && mdRequested) {
                     )}
                   </div>
                 )}
+                </div>
                 {(Number(mdWasteA3) || 0) > 0 && (
                   <div className="space-y-3">
                     <div>
