@@ -14,7 +14,12 @@ import { workingMsBetween } from "@/lib/labelCountdown";
 
 import { getLateReasonOption } from "@/lib/labelKpiReasons";
 import { getEffectiveWorkingMs } from "@/lib/labelTimer";
-import { COUNTDOWN_START, LABEL_LIMIT_MS, isOrderLate, promptLateReason } from "@/lib/lateReason";
+import {
+  COUNTDOWN_START,
+  LABEL_LIMIT_MS,
+  isOrderLate,
+  promptLateReason,
+} from "@/lib/lateReason";
 import {
   calculateProductExpiryDate,
   parseProductShelfLifeMonths,
@@ -45,10 +50,16 @@ import {
   Trash2,
   Undo,
   UserCircle,
-  X
+  X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Swal from "sweetalert2";
 import DigitBox from "../components/DigitBox";
 import EditHistory from "../components/EditHistory";
@@ -153,9 +164,9 @@ export interface OrderInterface {
   received_by?: string | null;
   received_by_user_id?: string | null;
   received_at?: string | null;
-    no_file_started_at?: string | null;
+  no_file_started_at?: string | null;
   no_file_paused_ms?: number | null;
-    kpi_late_reason?: string | null;
+  kpi_late_reason?: string | null;
   kpi_late_note?: string | null;
   kpi_excluded?: boolean | null;
 }
@@ -204,7 +215,8 @@ function validateCanonicalSnapshot(
   if (typeof order.product_exp !== "string") {
     return {
       valid: false,
-      message: "อายุผลิตภัณฑ์ของ Order นี้ไม่ถูกต้อง จึงไม่สามารถคำนวณวันหมดอายุใหม่ได้",
+      message:
+        "อายุผลิตภัณฑ์ของ Order นี้ไม่ถูกต้อง จึงไม่สามารถคำนวณวันหมดอายุใหม่ได้",
     };
   }
 
@@ -213,14 +225,16 @@ function validateCanonicalSnapshot(
   } catch {
     return {
       valid: false,
-      message: "อายุผลิตภัณฑ์ของ Order นี้ไม่ถูกต้อง จึงไม่สามารถคำนวณวันหมดอายุใหม่ได้",
+      message:
+        "อายุผลิตภัณฑ์ของ Order นี้ไม่ถูกต้อง จึงไม่สามารถคำนวณวันหมดอายุใหม่ได้",
     };
   }
 
   if (!isActualExpiryOffsetDays(order.expiry_offset_days_used)) {
     return {
       valid: false,
-      message: "รูปแบบวันหมดอายุของ Order นี้ไม่ถูกต้อง จึงไม่สามารถคำนวณวันหมดอายุใหม่ได้",
+      message:
+        "รูปแบบวันหมดอายุของ Order นี้ไม่ถูกต้อง จึงไม่สามารถคำนวณวันหมดอายุใหม่ได้",
     };
   }
 
@@ -230,14 +244,13 @@ function validateCanonicalSnapshot(
   };
 }
 
-function validatePrintingSnapshot(
-  value: unknown,
-): PrintingSnapshotValidation {
+function validatePrintingSnapshot(value: unknown): PrintingSnapshotValidation {
   const validation = validatePrintingConfig(value);
   if (!validation.valid) {
     return {
       valid: false,
-      message: "รูปแบบการพิมพ์ของ Order นี้ไม่ถูกต้อง จึงไม่สามารถสร้างตัวอย่างการพิมพ์ได้",
+      message:
+        "รูปแบบการพิมพ์ของ Order นี้ไม่ถูกต้อง จึงไม่สามารถสร้างตัวอย่างการพิมพ์ได้",
     };
   }
 
@@ -327,9 +340,9 @@ function formatCalendarDateForSummary(date: string): string {
 export default function DashboardPage() {
   const [orders, setOrders] = useState<OrderInterface[]>([]);
   const ordersRef = useRef(orders);
-useEffect(() => {
-  ordersRef.current = orders;
-}, [orders]);
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
   const [holidays, setHolidays] = useState<Set<string> | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [editingOrder, setEditingOrder] = useState<OrderInterface | null>(null);
@@ -351,37 +364,39 @@ useEffect(() => {
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [isPendingFilePanelOpen, setIsPendingFilePanelOpen] = useState(false);
   const [due, setDue] = useState({ date: "", hour: "", minute: "" });
-const [expandedOrder, setExpandedOrder] = useState<OrderInterface | null>(null);
-const [isRefreshing, setIsRefreshing] = useState(false);
-const [department, setDepartment] = useState("");
+  const [expandedOrder, setExpandedOrder] = useState<OrderInterface | null>(
+    null,
+  );
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [department, setDepartment] = useState("");
 
-const isQA = department.trim().toUpperCase().includes("QA");
+  const isQA = department.trim().toUpperCase().includes("QA");
 
-const loadHolidays = useCallback(async () => {
-  const { data, error } = await supabase
-    .from("company_holidays")
-    .select("holiday_date");
-  if (!error) setHolidays(new Set(data.map((h) => h.holiday_date)));
-}, []);
+  const loadHolidays = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("company_holidays")
+      .select("holiday_date");
+    if (!error) setHolidays(new Set(data.map((h) => h.holiday_date)));
+  }, []);
 
-useEffect(() => {
-  if (role !== "moderator" && role !== "assistant_moderator" && !isQA) return;
-  void loadHolidays();
-}, [role, isQA, loadHolidays, lastRefreshed]);
-  
-const detailPrint = useMemo(
-  () => (expandedOrder ? deriveOrderPrintingDisplay(expandedOrder) : null),
-  [expandedOrder],
-);
-const expandedOrderRef = useRef(expandedOrder);
-useEffect(() => {
-  expandedOrderRef.current = expandedOrder;
-}, [expandedOrder]);
+  useEffect(() => {
+    if (role !== "moderator" && role !== "assistant_moderator" && !isQA) return;
+    void loadHolidays();
+  }, [role, isQA, loadHolidays, lastRefreshed]);
+
+  const detailPrint = useMemo(
+    () => (expandedOrder ? deriveOrderPrintingDisplay(expandedOrder) : null),
+    [expandedOrder],
+  );
+  const expandedOrderRef = useRef(expandedOrder);
+  useEffect(() => {
+    expandedOrderRef.current = expandedOrder;
+  }, [expandedOrder]);
 
   const dueIso =
-  editingOrder?.is_urgent && due.date && due.hour && due.minute
-    ? new Date(`${due.date}T${due.hour}:${due.minute}:00+07:00`).toISOString()
-    : null;
+    editingOrder?.is_urgent && due.date && due.hour && due.minute
+      ? new Date(`${due.date}T${due.hour}:${due.minute}:00+07:00`).toISOString()
+      : null;
 
   // ✅ สต็อคกระดาษ A3 — เฉพาะ moderator/assistant_moderator
   const [productMetaMap, setProductMetaMap] = useState<
@@ -410,7 +425,7 @@ useEffect(() => {
     wasteQtyRemark?: string;
     wasteA3Remark?: string;
   }>({});
-    const [excessAvailabilityPlan, setExcessAvailabilityPlan] = useState<{
+  const [excessAvailabilityPlan, setExcessAvailabilityPlan] = useState<{
     available: number;
     productionDate: string | null;
     expiryDate: string | null;
@@ -425,8 +440,7 @@ useEffect(() => {
     blockedReason: null,
     departmentAllowed: false,
   });
-  const [excessAvailableWarning, setExcessAvailableWarning] =
-    useState(false);
+  const [excessAvailableWarning, setExcessAvailableWarning] = useState(false);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const productMetaMapRef = useRef(productMetaMap);
@@ -494,48 +508,48 @@ useEffect(() => {
 
   const [auditKey] = useState(0);
 
- const loadOrders = async (silent = false) => {
-  try {
-    if (!silent) setIsLoading(true);
-    else setIsRefreshing(true);
-    let allOrders: OrderInterface[] = [];
-    let from = 0;
-    const pageSize = 1000;
-    let hasMore = true;
+  const loadOrders = async (silent = false) => {
+    try {
+      if (!silent) setIsLoading(true);
+      else setIsRefreshing(true);
+      let allOrders: OrderInterface[] = [];
+      let from = 0;
+      const pageSize = 1000;
+      let hasMore = true;
 
-    while (hasMore) {
-      const { data, error } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("is_deleted", false)
-        .order("created_at", { ascending: false })
-        .range(from, from + pageSize - 1);
+      while (hasMore) {
+        const { data, error } = await supabase
+          .from("orders")
+          .select("*")
+          .eq("is_deleted", false)
+          .order("created_at", { ascending: false })
+          .range(from, from + pageSize - 1);
 
-      if (error) throw error;
-      if (data && data.length > 0) {
-        allOrders = [...allOrders, ...(data as OrderInterface[])];
-        from += pageSize;
-        hasMore = data.length === pageSize;
-      } else {
-        hasMore = false;
+        if (error) throw error;
+        if (data && data.length > 0) {
+          allOrders = [...allOrders, ...(data as OrderInterface[])];
+          from += pageSize;
+          hasMore = data.length === pageSize;
+        } else {
+          hasMore = false;
+        }
       }
+      setOrders(allOrders);
+    } catch {
+      if (!silent) {
+        AppSwal.fire({
+          icon: "error",
+          title: "โหลดข้อมูลไม่สำเร็จ",
+          text: "กรุณาลองใหม่อีกครั้ง",
+          confirmButtonText: "รับทราบ",
+          confirmButtonColor: "#0057B8",
+        });
+      }
+    } finally {
+      if (!silent) setIsLoading(false);
+      else setIsRefreshing(false);
     }
-    setOrders(allOrders);
-  } catch {
-    if (!silent) {
-      AppSwal.fire({
-        icon: "error",
-        title: "โหลดข้อมูลไม่สำเร็จ",
-        text: "กรุณาลองใหม่อีกครั้ง",
-        confirmButtonText: "รับทราบ",
-        confirmButtonColor: "#0057B8",
-      });
-    }
-  } finally {
-    if (!silent) setIsLoading(false);
-    else setIsRefreshing(false);
-  }
-};
+  };
   const fetchProductMeta = useCallback(async () => {
     let allData: {
       id: string;
@@ -653,16 +667,19 @@ useEffect(() => {
           } else if (payload.eventType === "UPDATE" && payload.new) {
             const newData = payload.new as Record<string, unknown>;
             const nextProductId =
-              typeof newData.product_id === "string" ? newData.product_id : null;
+              typeof newData.product_id === "string"
+                ? newData.product_id
+                : null;
             if (nextProductId && !productMetaMapRef.current[nextProductId]) {
               void fetchProductMeta();
             }
-const before = ordersRef.current.find((o) => o.id === newData.id);
-const isRealEdit =
-  !!before &&
-  ((newData.edit_summary ?? null) !== (before.edit_summary ?? null) ||
-    (!!newData.is_cancelled && !before.is_cancelled));
-if (isRealEdit && newData.updated_at) {
+            const before = ordersRef.current.find((o) => o.id === newData.id);
+            const isRealEdit =
+              !!before &&
+              ((newData.edit_summary ?? null) !==
+                (before.edit_summary ?? null) ||
+                (!!newData.is_cancelled && !before.is_cancelled));
+            if (isRealEdit && newData.updated_at) {
               const updateTS = new Date(newData.updated_at as string).getTime();
               if (nowTS - updateTS < 10000) {
                 playNotificationSound();
@@ -721,10 +738,10 @@ if (isRealEdit && newData.updated_at) {
       }
 
       if (aActiveUrgent) {
-  const dueA = a.required_at ? Date.parse(a.required_at) : Infinity;
-  const dueB = b.required_at ? Date.parse(b.required_at) : Infinity;
-  if (dueA !== dueB) return dueA - dueB;
-} 
+        const dueA = a.required_at ? Date.parse(a.required_at) : Infinity;
+        const dueB = b.required_at ? Date.parse(b.required_at) : Infinity;
+        if (dueA !== dueB) return dueA - dueB;
+      }
 
       const timeA = new Date(a.updated_at || a.created_at).getTime();
       const timeB = new Date(b.updated_at || b.created_at).getTime();
@@ -733,6 +750,18 @@ if (isRealEdit && newData.updated_at) {
   }, [orders]);
 
   const isAdmin = role === "moderator" || role === "assistant_moderator";
+
+  const isPastDay = (iso?: string | null) =>
+    !!iso && bangkokDay(new Date(iso)) !== bangkokDay(new Date());
+
+  // ตัดสต็อค: นับจากวันที่กดตัด (ข้อมูลเก่าที่ไม่มีค่า ใช้วันที่สั่ง)
+  const isUndoStockLocked = (order: OrderInterface) =>
+    isPastDay(order.reconciled_at || order.created_at);
+
+  // รับฉลาก: นับจากวันที่กดรับ
+  const isUndoReceiveLocked = (order: OrderInterface) =>
+    isPastDay(order.received_at);
+
   const copyPrintText = async (orderId: number, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -759,19 +788,18 @@ if (isRealEdit && newData.updated_at) {
 
   const [isPendingLatePanelOpen, setIsPendingLatePanelOpen] = useState(false);
 
-const pendingLateReasonOrders = useMemo(() => {
-  if (!isAdmin || !holidays) return [];
-  return sortedOrders.filter(
-    (o) =>
-      !o.is_cancelled &&
-      !o.kpi_late_reason &&
-      !!o.received_at &&
-      isOrderLate(o, Date.parse(o.received_at), holidays),
-  );
-}, [sortedOrders, holidays, isAdmin]);
+  const pendingLateReasonOrders = useMemo(() => {
+    if (!isAdmin || !holidays) return [];
+    return sortedOrders.filter(
+      (o) =>
+        !o.is_cancelled &&
+        !o.kpi_late_reason &&
+        !!o.received_at &&
+        isOrderLate(o, Date.parse(o.received_at), holidays),
+    );
+  }, [sortedOrders, holidays, isAdmin]);
 
-  const shouldShowPendingFileOrders =
-    isAdmin && pendingFileOrders.length > 0;
+  const shouldShowPendingFileOrders = isAdmin && pendingFileOrders.length > 0;
   const filteredOrders = sortedOrders.filter(
     (order) =>
       searchTerm.trim() === "" ||
@@ -801,6 +829,11 @@ const pendingLateReasonOrders = useMemo(() => {
         (order.waste_a3 ?? 0) > 0),
     );
 
+  const stockBlockedText = (order: OrderInterface, action: string) =>
+    isUndoStockLocked(order)
+      ? `รายการนี้ตัดสต็อคแล้วและข้ามวันที่ตัดสต็อคแล้ว จึงไม่สามารถ${action}ได้`
+      : `รายการนี้ตัดสต็อคกระดาษแล้ว กรุณายกเลิกการตัดสต็อคกระดาษก่อน${action}`;
+
   const deleteOrder = async (id: number) => {
     if (!isAdmin) {
       AppSwal.fire({
@@ -815,20 +848,23 @@ const pendingLateReasonOrders = useMemo(() => {
 
     const orderToDelete = orders.find((order) => order.id === id);
 
-    if (hasStockReconciliation(orderToDelete)) {
+    const canDeleteKeepingStock =
+      !!orderToDelete && isUndoStockLocked(orderToDelete);
+
+    if (hasStockReconciliation(orderToDelete) && !canDeleteKeepingStock) {
       await AppSwal.fire({
         icon: "warning",
         title: "ยังลบคำสั่งไม่ได้",
-        text: "รายการนี้ตัดสต็อคกระดาษแล้ว กรุณายกเลิกการตัดสต็อคกระดาษก่อนลบคำสั่ง",
-        confirmButtonText: "รับทราบ",
-        confirmButtonColor: "#0057B8",
+        text: stockBlockedText(orderToDelete!, "ลบคำสั่ง"),
       });
       return;
     }
 
     const result = await AppSwal.fire({
       title: "ยืนยันการลบ?",
-      text: "คุณต้องการลบคำสั่งพิมพ์ฉลากหรือไม่?",
+      text: hasStockReconciliation(orderToDelete)
+        ? "ออเดอร์นี้ตัดสต็อคแล้ว การลบจะไม่คืนสต็อคกระดาษและฉลากเกิน ยืนยันลบหรือไม่?"
+        : "คุณต้องการลบคำสั่งพิมพ์ฉลากหรือไม่?",
       icon: "warning",
       showCancelButton: true,
       confirmButtonColor: "#C8102E",
@@ -943,7 +979,7 @@ const pendingLateReasonOrders = useMemo(() => {
         if (oldType !== newType)
           changeDetails.push(`ประเภท: ${oldType} ➡️ ${newType}`);
 
-                // ความเร่งด่วน
+        // ความเร่งด่วน
         const oldUrgent = Boolean(original.is_urgent);
         const newUrgent = Boolean(editingOrder.is_urgent);
         if (oldUrgent !== newUrgent) {
@@ -988,18 +1024,21 @@ const pendingLateReasonOrders = useMemo(() => {
       }
 
       if (editingOrder.is_urgent && !dueIso) {
-  await AppSwal.fire({ icon: "warning", title: "กรุณาระบุเวลาที่ต้องการ" });
-  setIsSaving(false);
-  return;
-}
-const oldDue = original?.required_at
-  ? new Date(original.required_at).getTime()
-  : 0;
-if (oldDue !== (dueIso ? new Date(dueIso).getTime() : 0)) {
-  changeDetails.push(
-    `ต้องการภายใน: ${formatRequired(original?.required_at)} ➡️ ${formatRequired(dueIso)}`,
-  );
-}
+        await AppSwal.fire({
+          icon: "warning",
+          title: "กรุณาระบุเวลาที่ต้องการ",
+        });
+        setIsSaving(false);
+        return;
+      }
+      const oldDue = original?.required_at
+        ? new Date(original.required_at).getTime()
+        : 0;
+      if (oldDue !== (dueIso ? new Date(dueIso).getTime() : 0)) {
+        changeDetails.push(
+          `ต้องการภายใน: ${formatRequired(original?.required_at)} ➡️ ${formatRequired(dueIso)}`,
+        );
+      }
 
       if (changeDetails.length === 0) {
         AppSwal.fire({
@@ -1066,7 +1105,6 @@ if (oldDue !== (dueIso ? new Date(dueIso).getTime() : 0)) {
         updated_at: now,
         updated_by: editorName,
         edit_summary: summary,
-
       };
 
       const { error } = await supabase
@@ -1121,7 +1159,7 @@ if (oldDue !== (dueIso ? new Date(dueIso).getTime() : 0)) {
       AppSwal.fire({
         icon: "warning",
         title: "ยังแก้ไขคำสั่งไม่ได้",
-        text: "รายการนี้ตัดสต็อคกระดาษแล้ว กรุณายกเลิกการตัดสต็อคกระดาษก่อนแก้ไขคำสั่ง",
+        text: stockBlockedText(order, "แก้ไขคำสั่ง"),
         confirmButtonText: "รับทราบ",
         confirmButtonColor: "#0057B8",
       });
@@ -1129,15 +1167,15 @@ if (oldDue !== (dueIso ? new Date(dueIso).getTime() : 0)) {
     }
 
     const local = order.required_at
-  ? new Date(order.required_at).toLocaleString("sv-SE", {
-      timeZone: "Asia/Bangkok",
-    })
-  : "";
-setDue({
-  date: local.slice(0, 10),
-  hour: local.slice(11, 13),
-  minute: local.slice(14, 16),
-});
+      ? new Date(order.required_at).toLocaleString("sv-SE", {
+          timeZone: "Asia/Bangkok",
+        })
+      : "";
+    setDue({
+      date: local.slice(0, 10),
+      hour: local.slice(11, 13),
+      minute: local.slice(14, 16),
+    });
     setEditingOrder({ ...order });
     setEditingQuantity(String(order.quantity ?? ""));
   };
@@ -1206,7 +1244,7 @@ setDue({
       expiryDate: null,
       blocked: false,
       blockedReason: null,
-      departmentAllowed: false, 
+      departmentAllowed: false,
     });
     setExcessAvailableWarning(false);
 
@@ -1215,7 +1253,7 @@ setDue({
     let stockExpiryDate: string | null = null;
     let blocked = false;
     let blockedReason: "consumed" | "inconsistent" | null = null;
-    let departmentAllowed = false; 
+    let departmentAllowed = false;
     try {
       // 3. เช็คสิทธิ์แผนกก่อนดึงคลังฉลากเกิน
       const { data: deptAllowed, error: deptError } = await supabase.rpc(
@@ -1237,7 +1275,7 @@ setDue({
         setExcessAvailableWarning(false);
       } else {
         departmentAllowed = true;
-const orderLot = excessLot(order.product_name, order.lot_number);
+        const orderLot = excessLot(order.product_name, order.lot_number);
         const orderKey = {
           product_id: order.product_id,
           lot_number: orderLot,
@@ -1269,8 +1307,8 @@ const orderLot = excessLot(order.product_name, order.lot_number);
           stockExpiryDate = orderStockRow?.expiry_date
             ? String(orderStockRow.expiry_date).slice(0, 10)
             : null;
-          const activeLedgerRows =
-            (ledgerRows || []) as ExcessAvailabilityLedgerRow[];
+          const activeLedgerRows = (ledgerRows ||
+            []) as ExcessAvailabilityLedgerRow[];
           const uniqueLedgerKeys = new Map(
             activeLedgerRows
               .filter(
@@ -1341,23 +1379,20 @@ const orderLot = excessLot(order.product_name, order.lot_number);
       expiryDate: stockExpiryDate,
       blocked,
       blockedReason,
-      departmentAllowed, 
+      departmentAllowed,
     });
 
     const qtyPerA3 = meta.qtyPerA3;
     const target = order.quantity || 0;
     const wasteQty = order.waste_qty || 0;
     const wasteA3 = order.waste_a3 || 0;
-    const existingGoodA3Extra = calculateGoodA3ExtraPrefill(
-      order.good_a3,
-      {
+    const existingGoodA3Extra = calculateGoodA3ExtraPrefill(order.good_a3, {
       target,
       wasteQty,
       wasteA3,
       qtyPerA3,
       excessAvailable: availableAfterReverse,
-      },
-    );
+    });
 
     const initial = {
       wasteQty: order.waste_qty ? String(order.waste_qty) : "",
@@ -1406,15 +1441,15 @@ const orderLot = excessLot(order.product_name, order.lot_number);
       0,
       10,
     );
-   const datesDiffer =
-  !isFrontLabel(reconcilingOrder.product_name) &&
-  ((Boolean(excessAvailabilityPlan.productionDate) &&
-    Boolean(orderProductionDate) &&
-    excessAvailabilityPlan.productionDate !== orderProductionDate) ||
-    (Boolean(excessAvailabilityPlan.expiryDate) &&
-      Boolean(orderExpiryDate) &&
-      excessAvailabilityPlan.expiryDate !== orderExpiryDate));
-       const excessAllowed = excessAvailabilityPlan.departmentAllowed;
+    const datesDiffer =
+      !isFrontLabel(reconcilingOrder.product_name) &&
+      ((Boolean(excessAvailabilityPlan.productionDate) &&
+        Boolean(orderProductionDate) &&
+        excessAvailabilityPlan.productionDate !== orderProductionDate) ||
+        (Boolean(excessAvailabilityPlan.expiryDate) &&
+          Boolean(orderExpiryDate) &&
+          excessAvailabilityPlan.expiryDate !== orderExpiryDate));
+    const excessAllowed = excessAvailabilityPlan.departmentAllowed;
     const rawExcessBoxPlan = getExcessBoxPlan({
       excessUsed: usage.excessUsed,
       remainingTarget: usage.remainingTarget,
@@ -1457,12 +1492,7 @@ const orderLot = excessLot(order.product_name, order.lot_number);
       excessBlockedReason: excessAvailabilityPlan.blockedReason,
       excessAllowed,
     };
-  }, [
-    reconcilingOrder,
-    reconcileForm,
-    productMetaMap,
-    excessAvailabilityPlan,
-  ]);
+  }, [reconcilingOrder, reconcileForm, productMetaMap, excessAvailabilityPlan]);
 
   const submitReconcile = async (e?: React.MouseEvent<HTMLButtonElement>) => {
     // 🟢 ดัก Event ป้องกันไม่ให้การคลิกทะลุไปถึง Modal ข้างหลัง
@@ -1596,13 +1626,20 @@ const orderLot = excessLot(order.product_name, order.lot_number);
                       <div><b>ล็อต</b>: ${reconcilingOrder.lot_number?.trim() || "-"}</div>
                       <div><b>วันผลิต</b>: ${formatCalendarDateForSummary(reconcilingOrder.production_date)} <b>วันหมดอายุ</b>: ${formatCalendarDateForSummary(reconcilingOrder.expiry_date)}</div>
                     </div>
-                    ${reconcileCalculation.excessAllowed && (excessAvailableWarning || reconcileCalculation.excessBlocked || reconcileCalculation.excessBoxPlan.showStockSummary) ? `
+                    ${
+                      reconcileCalculation.excessAllowed &&
+                      (excessAvailableWarning ||
+                        reconcileCalculation.excessBlocked ||
+                        reconcileCalculation.excessBoxPlan.showStockSummary)
+                        ? `
                     <div style="margin:8px 0;">
                       <div style="margin-bottom:6px;font-size:15px;font-weight:800;color:#A88700;">ฉลากเกิน</div>
                       ${excessAvailableWarning ? `<div style="margin-bottom:6px;border:1px solid #F1C400;border-radius:8px;padding:7px;background:#FFF8D6;color:#A88700;">ไม่สามารถดึงยอดฉลากเกินล่าสุดได้ ระบบใช้ 0 ชิ้นในการคำนวณ กรุณาตรวจสอบอีกครั้ง</div>` : ""}
                       ${reconcileCalculation.excessBlocked ? `<div style="margin-bottom:6px;border:1px solid #C8102E;border-radius:8px;background:#FCEAEC;padding:7px;color:#C8102E;font-weight:700;">${reconcileCalculation.excessBlockedReason === "inconsistent" ? "ข้อมูลฉลากเกินของออเดอร์นี้ไม่สอดคล้องกัน กรุณาติดต่อผู้ดูแลระบบ" : "ไม่สามารถยกเลิก/แก้ไขได้ เพราะฉลากเกินจากรายการนี้ถูกใช้ไปแล้วบางส่วน"}</div>` : ""}
                       ${reconcileCalculation.excessBoxPlan.showDateWarning ? `<div style="margin-bottom:6px;border:1px solid #F1C400;border-radius:8px;padding:7px;background:#FFF8D6;color:#A88700;">วันที่ฉลากในคลังต่างจากออเดอร์: คลัง ผลิต ${formatCalendarDateForSummary(reconcileCalculation.excessStockProductionDate || "")} หมดอายุ ${formatCalendarDateForSummary(reconcileCalculation.excessStockExpiryDate || "")} / ออเดอร์ ผลิต ${formatCalendarDateForSummary(reconcilingOrder.production_date)} หมดอายุ ${formatCalendarDateForSummary(reconcilingOrder.expiry_date)} — ตรวจฉลากจริงก่อนใช้</div>` : ""}
-                      ${reconcileCalculation.excessBoxPlan.showUseBlock ? `<div style="margin-bottom:8px;border:2px solid #F1C400;border-radius:12px;background:#FFF8D6;padding:12px;color:#A88700;">
+                      ${
+                        reconcileCalculation.excessBoxPlan.showUseBlock
+                          ? `<div style="margin-bottom:8px;border:2px solid #F1C400;border-radius:12px;background:#FFF8D6;padding:12px;color:#A88700;">
                         <div style="display:flex;align-items:center;gap:10px;">
                           <span style="font-size:30px;line-height:1;">🏷️</span>
                           <div>
@@ -1615,17 +1652,27 @@ const orderLot = excessLot(order.product_name, order.lot_number);
                         ${reconcilingOrder.good_a3 != null ? `<div style="margin-top:7px;border:1px solid #F1C400;border-radius:8px;background:#FFF8D6;padding:7px;color:#A88700;font-size:11px;">ออเดอร์นี้เคยบันทึกไว้แล้ว ยอดนี้เป็นยอดรวมของออเดอร์ ถ้าหยิบฉลากเกินไปแล้วไม่ต้องหยิบเพิ่ม</div>` : ""}
                         ${reconcileCalculation.remainingTarget > 0 ? `<div style="margin-top:5px;">ส่วนที่เหลือ ${reconcileCalculation.remainingTarget} ชิ้น ผลิตใหม่ (ตัดกระดาษ ${reconcileCalculation.sheetsNeeded} แผ่น)</div>` : ""}
                         ${reconcileCalculation.excessBoxPlan.fullyCovered ? `<div style="margin-top:8px;border:1px solid #00B398;border-radius:8px;background:#E6F8F4;padding:8px;color:#008C78;font-weight:800;">ฉลากเกินพอสำหรับยอดสั่งทั้งหมด ไม่ต้องตัดกระดาษสำหรับยอดสั่ง</div>` : ""}
-                      </div>` : ""}
-                      ${reconcileCalculation.excessBoxPlan.showStockSummary ? `<div style="border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;padding:10px;color:#334155;">
+                      </div>`
+                          : ""
+                      }
+                      ${
+                        reconcileCalculation.excessBoxPlan.showStockSummary
+                          ? `<div style="border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;padding:10px;color:#334155;">
                         <div style="margin-bottom:6px;font-size:13px;font-weight:800;color:#64748B;">สรุปยอดคลังฉลากเกิน</div>
                         ${!reconcileCalculation.excessBoxPlan.showUseBlock && reconcileCalculation.excessQty > 0 ? `<div style="margin-bottom:6px;border:1px solid #CBD5E1;border-radius:999px;background:#FFFFFF;padding:5px 8px;font-size:11px;font-weight:700;">ล็อต ${reconcilingOrder.lot_number?.trim() || "-"} · ผลิต ${formatCalendarDateForSummary(reconcileCalculation.excessStockProductionDate || reconcilingOrder.production_date)} · หมดอายุ ${formatCalendarDateForSummary(reconcileCalculation.excessStockExpiryDate || reconcilingOrder.expiry_date)}</div>` : ""}
                         <div style="display:flex;justify-content:space-between;gap:10px;"><span style="color:#64748B;">คงเหลือในคลังก่อนบันทึก</span><b>${reconcileCalculation.excessAvailable} ชิ้น</b></div>
                         ${reconcileCalculation.excessQty > 0 ? `<div style="display:flex;justify-content:space-between;gap:10px;margin-top:5px;color:#008C78;"><span>ฉลากเกินใหม่เข้าคลัง</span><b>+${reconcileCalculation.excessQty} ชิ้น</b></div>` : ""}
-                        ${(reconcileCalculation.excessAvailable > 0 || reconcileCalculation.excessQty > 0) ? `<div style="display:flex;justify-content:space-between;gap:10px;margin-top:5px;border-top:1px solid #CBD5E1;padding-top:6px;"><span style="color:#64748B;">คงเหลือหลังบันทึก</span><b>${reconcileCalculation.excessAvailable - reconcileCalculation.excessUsed + reconcileCalculation.excessQty} ชิ้น</b></div>` : ""}
-                      </div>` : ""}
+                        ${reconcileCalculation.excessAvailable > 0 || reconcileCalculation.excessQty > 0 ? `<div style="display:flex;justify-content:space-between;gap:10px;margin-top:5px;border-top:1px solid #CBD5E1;padding-top:6px;"><span style="color:#64748B;">คงเหลือหลังบันทึก</span><b>${reconcileCalculation.excessAvailable - reconcileCalculation.excessUsed + reconcileCalculation.excessQty} ชิ้น</b></div>` : ""}
+                      </div>`
+                          : ""
+                      }
                     </div>
-                    ` : ""}
-                    ${reconcileCalculation.excessBoxPlan.showPaperBox ? `<div style="margin-top:8px;border:1px solid #00B398;border-radius:10px;background:#E6F8F4;padding:10px;color:#334155;">
+                    `
+                        : ""
+                    }
+                    ${
+                      reconcileCalculation.excessBoxPlan.showPaperBox
+                        ? `<div style="margin-top:8px;border:1px solid #00B398;border-radius:10px;background:#E6F8F4;padding:10px;color:#334155;">
                       <b style="color:#008C78;">กระดาษ</b>
                       <div>ประเภทกระดาษ: <b>${reconcileCalculation.paperType}</b></div>
                       <div>กระดาษดี: <b>${reconcileCalculation.goodA3}</b> ใบ</div>
@@ -1633,7 +1680,9 @@ const orderLot = excessLot(order.product_name, order.lot_number);
                       ${reconcileCalculation.wasteQty > 0 ? `<div>ชิ้นเสีย: <b style="color:#C8102E;">${reconcileCalculation.wasteQty}</b> ชิ้น</div>` : ""}
                       <div>ยอดสั่ง: <b>${reconcileCalculation.target}</b> ชิ้น · ผลิตใหม่: <b>${reconcileCalculation.remainingTarget}</b> ชิ้น</div>
                       <div style="border-top:1px solid #CBD5E1;margin-top:6px;padding-top:6px;font-weight:700;">รวมตัดสต็อค: <b>${reconcileCalculation.sheetsNeeded}</b> ใบ</div>
-                    </div>` : ""}
+                    </div>`
+                        : ""
+                    }
                 </div>
             `,
       showCancelButton: true,
@@ -1648,7 +1697,10 @@ const orderLot = excessLot(order.product_name, order.lot_number);
 
     // ✅ เพิ่มส่วนนี้: ถามก่อนบันทึกฉลากเกินเข้าคลัง (เฉพาะแผนกที่มีสิทธิ์และมีฉลากเกินใหม่)
     let shouldDepositExcess = true;
-    if (reconcileCalculation.excessAllowed && reconcileCalculation.excessQty > 0) {
+    if (
+      reconcileCalculation.excessAllowed &&
+      reconcileCalculation.excessQty > 0
+    ) {
       const depositPrompt = await AppSwal.fire({
         icon: "question",
         title: "บันทึกฉลากเกินเข้าคลัง?",
@@ -1689,7 +1741,10 @@ const orderLot = excessLot(order.product_name, order.lot_number);
       if (reverseError) throw reverseError;
       ledgerTouched = true;
 
-const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_number);
+      const latestLot = excessLot(
+        reconcilingOrder.product_name,
+        reconcilingOrder.lot_number,
+      );
       const { data: latestStock, error: stockError } = await supabase
         .from("excess_label_stock")
         .select("quantity,production_date,expiry_date")
@@ -1699,22 +1754,22 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
         .maybeSingle();
       if (stockError) throw stockError;
 
-      const excessAvailableAfterDeduct =
-        latestStock?.quantity ?? 0;
+      const excessAvailableAfterDeduct = latestStock?.quantity ?? 0;
       const plannedUsage = calculateExcessLabelUsage({
         target: reconcilingOrder.quantity || 0,
         wasteQty: reconcileCalculation.wasteQty,
         wasteA3: reconcileCalculation.wasteA3,
         qtyPerA3: reconcileCalculation.qtyPerA3,
-        goodA3Extra:
-          parseInt(reconcileForm.goodA3Extra, 10) || 0,
+        goodA3Extra: parseInt(reconcileForm.goodA3Extra, 10) || 0,
         excessAvailable: excessAvailableAfterDeduct,
       });
-      const { data: actualExcessUsed, error: deductError } =
-        await supabase.rpc("deduct_excess_label_stock", {
+      const { data: actualExcessUsed, error: deductError } = await supabase.rpc(
+        "deduct_excess_label_stock",
+        {
           p_order_id: entryId,
           p_requested_qty: plannedUsage.excessUsed,
-        });
+        },
+      );
       if (deductError) throw deductError;
 
       const usedQty = Math.max(0, Number(actualExcessUsed) || 0);
@@ -1747,7 +1802,7 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
             excessAvailable: usedQty,
           });
 
-            if (
+      if (
         shouldDepositExcess &&
         finalUsage.excessQty > 0 &&
         finalUsage.sheetsNeeded > 0
@@ -1777,11 +1832,10 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
         remainingTarget: finalUsage.remainingTarget,
       };
 
-      const { data: finalPaperTx, error: finalPaperTxError } =
-        await supabase
-          .from("paper_transactions")
-          .select("transaction_type, qty")
-          .eq("paper_type", finalCalc.paperType);
+      const { data: finalPaperTx, error: finalPaperTxError } = await supabase
+        .from("paper_transactions")
+        .select("transaction_type, qty")
+        .eq("paper_type", finalCalc.paperType);
       if (finalPaperTxError) throw finalPaperTxError;
 
       const finalPaperBalance = (finalPaperTx || []).reduce(
@@ -1793,17 +1847,12 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
         0,
       );
       const finalOldSheetsUsed =
-        (reconcilingOrder.good_a3 || 0) +
-        (reconcilingOrder.waste_a3 || 0);
-      const finalPreviousPaperType =
-        reconcilingOrder.paper_type?.trim() || "";
+        (reconcilingOrder.good_a3 || 0) + (reconcilingOrder.waste_a3 || 0);
+      const finalPreviousPaperType = reconcilingOrder.paper_type?.trim() || "";
       const finalIsSamePaperType =
         finalPreviousPaperType === finalCalc.paperType.trim();
       const finalRequiredFromStock = finalIsSamePaperType
-        ? Math.max(
-            0,
-            finalCalc.sheetsNeeded - finalOldSheetsUsed,
-          )
+        ? Math.max(0, finalCalc.sheetsNeeded - finalOldSheetsUsed)
         : finalCalc.sheetsNeeded;
 
       if (finalRequiredFromStock > finalPaperBalance) {
@@ -1817,15 +1866,9 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
         .update({
           paper_type: finalCalc.paperType,
           good_a3: finalCalc.goodA3,
-          waste_qty:
-            finalCalc.wasteQty > 0
-              ? finalCalc.wasteQty
-              : null,
+          waste_qty: finalCalc.wasteQty > 0 ? finalCalc.wasteQty : null,
           waste_qty_remark: reconcileForm.wasteQtyRemark || null,
-          waste_a3:
-            finalCalc.wasteA3 > 0
-              ? finalCalc.wasteA3
-              : null,
+          waste_a3: finalCalc.wasteA3 > 0 ? finalCalc.wasteA3 : null,
           waste_a3_remark: reconcileForm.wasteA3Remark || null,
           reconciled_by: editorName,
           reconciled_at: new Date().toISOString(),
@@ -1911,8 +1954,8 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
           const { error: wasteTxErr } = await supabase
             .from("paper_transactions")
             .update({
-                paper_type: finalCalc.paperType,
-                qty: finalCalc.wasteA3,
+              paper_type: finalCalc.paperType,
+              qty: finalCalc.wasteA3,
               description: `คำสั่งพิมพ์ ล็อต ${reconcilingOrder.lot_number} (กระดาษเสีย)`,
             })
             .eq("id", existingWasteTx.id);
@@ -2029,14 +2072,9 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
                 paper_type: finalCalc.paperType,
                 good_a3: finalCalc.goodA3,
                 waste_qty:
-                  finalCalc.wasteQty > 0
-                    ? finalCalc.wasteQty
-                    : undefined,
+                  finalCalc.wasteQty > 0 ? finalCalc.wasteQty : undefined,
                 waste_qty_remark: reconcileForm.wasteQtyRemark || undefined,
-                waste_a3:
-                  finalCalc.wasteA3 > 0
-                    ? finalCalc.wasteA3
-                    : undefined,
+                waste_a3: finalCalc.wasteA3 > 0 ? finalCalc.wasteA3 : undefined,
                 waste_a3_remark: reconcileForm.wasteA3Remark || undefined,
                 reconciled_by: editorName,
                 reconciled_at: new Date().toISOString(),
@@ -2054,14 +2092,9 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
               paper_type: finalCalc.paperType,
               good_a3: finalCalc.goodA3,
               waste_qty:
-                finalCalc.wasteQty > 0
-                  ? finalCalc.wasteQty
-                  : undefined,
+                finalCalc.wasteQty > 0 ? finalCalc.wasteQty : undefined,
               waste_qty_remark: reconcileForm.wasteQtyRemark || undefined,
-              waste_a3:
-                finalCalc.wasteA3 > 0
-                  ? finalCalc.wasteA3
-                  : undefined,
+              waste_a3: finalCalc.wasteA3 > 0 ? finalCalc.wasteA3 : undefined,
               waste_a3_remark: reconcileForm.wasteA3Remark || undefined,
               reconciled_by: editorName,
               reconciled_at: new Date().toISOString(),
@@ -2092,7 +2125,7 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
           const { error: rollbackError } = await supabase.rpc(
             "reverse_excess_label_for_order",
             {
-            p_order_id: reconcilingOrder.id,
+              p_order_id: reconcilingOrder.id,
             },
           );
           if (rollbackError) {
@@ -2106,10 +2139,9 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
       await AppSwal.fire({
         icon: "error",
         title: "บันทึกไม่สำเร็จ",
-        text:
-          ledgerTouched
-            ? `${mappedMessage} รายการนี้อาจต้องตรวจสอบความถูกต้องอีกครั้ง`
-            : mappedMessage,
+        text: ledgerTouched
+          ? `${mappedMessage} รายการนี้อาจต้องตรวจสอบความถูกต้องอีกครั้ง`
+          : mappedMessage,
         returnFocus: false,
       });
     } finally {
@@ -2126,6 +2158,17 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
         confirmButtonText: "รับทราบ",
         confirmButtonColor: "#0057B8",
       });
+      return;
+    }
+    const showLocked = () =>
+      AppSwal.fire({
+        icon: "warning",
+        title: "ยกเลิกตัดสต็อคไม่ได้",
+        text: "ข้ามวันที่ตัดสต็อคแล้ว ไม่สามารถยกเลิกตัดสต็อคได้",
+      });
+
+    if (isUndoStockLocked(order)) {
+      await showLocked();
       return;
     }
     const goodA3 = order.good_a3 || 0;
@@ -2167,6 +2210,10 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
       returnFocus: false,
     });
     if (!result.isConfirmed) return;
+    if (isUndoStockLocked(order)) {
+      await showLocked();
+      return;
+    }
 
     try {
       const { error: reverseError } = await supabase.rpc(
@@ -2433,7 +2480,7 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
       await AppSwal.fire({
         icon: "warning",
         title: "ยังยกเลิกการพิมพ์ไม่ได้",
-        text: "รายการนี้ตัดสต็อคกระดาษแล้ว กรุณายกเลิกการตัดสต็อคกระดาษก่อนยกเลิกสถานะพิมพ์",
+        text: stockBlockedText(order, "ยกเลิกสถานะพิมพ์"),
         confirmButtonText: "รับทราบ",
         confirmButtonColor: "#0057B8",
       });
@@ -2620,193 +2667,202 @@ const latestLot = excessLot(reconcilingOrder.product_name, reconcilingOrder.lot_
     }
   };
 
-const markReceived = async (order: OrderInterface) => {
-  if (!isQA) {
-    AppSwal.fire({
-      icon: "error",
-      title: "ไม่มีสิทธิ์",
-      text: "เฉพาะพนักงานแผนก QA เท่านั้นที่สามารถยืนยันการรับฉลากได้",
+  const markReceived = async (order: OrderInterface) => {
+    if (!isQA) {
+      AppSwal.fire({
+        icon: "error",
+        title: "ไม่มีสิทธิ์",
+        text: "เฉพาะพนักงานแผนก QA เท่านั้นที่สามารถยืนยันการรับฉลากได้",
+      });
+      return;
+    }
+
+    const result = await AppSwal.fire({
+      title: "ยืนยันรับฉลากแล้ว?",
+      text: `${order.product_name} (ล็อต ${order.lot_number})`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "✓ ยืนยันรับฉลาก",
+      cancelButtonText: "ยกเลิก",
     });
-    return;
-  }
+    if (!result.isConfirmed) return;
 
-  const result = await AppSwal.fire({
-    title: "ยืนยันรับฉลากแล้ว?",
-    text: `${order.product_name} (ล็อต ${order.lot_number})`,
-    icon: "question",
-    showCancelButton: true,
-    confirmButtonText: "✓ ยืนยันรับฉลาก",
-    cancelButtonText: "ยกเลิก",
-  });
-  if (!result.isConfirmed) return;
+    try {
+      const received = {
+        is_received: true,
+        received_by: getCurrentUserIdentifier(),
+        received_by_user_id: currentUserId,
+        received_at: new Date().toISOString(),
+      };
 
-  try {
-    const received = {
-      is_received: true,
-      received_by: getCurrentUserIdentifier(),
-      received_by_user_id: currentUserId,
-      received_at: new Date().toISOString(),
-    };
+      const { error } = await supabase
+        .from("orders")
+        .update(received)
+        .eq("id", order.id);
+      if (error) throw error;
 
-    const { error } = await supabase
-      .from("orders")
-      .update(received)
-      .eq("id", order.id);
-    if (error) throw error;
+      setOrders((prev) =>
+        prev.map((o) => (o.id === order.id ? { ...o, ...received } : o)),
+      );
+      AppSwal.fire({
+        icon: "success",
+        title: "บันทึกการรับฉลากสำเร็จ",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch {
+      AppSwal.fire({
+        icon: "error",
+        title: "บันทึกไม่สำเร็จ",
+        text: "กรุณาลองใหม่อีกครั้ง",
+      });
+    }
+  };
 
-    setOrders((prev) =>
-      prev.map((o) => (o.id === order.id ? { ...o, ...received } : o)),
-    );
-    AppSwal.fire({ icon: "success", title: "บันทึกการรับฉลากสำเร็จ", timer: 1500, showConfirmButton: false });
-  } catch {
-    AppSwal.fire({ icon: "error", title: "บันทึกไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง" });
-  }
-};
+  const unmarkReceived = async (order: OrderInterface) => {
+    if (!isQA) {
+      AppSwal.fire({
+        icon: "error",
+        title: "ไม่มีสิทธิ์",
+        text: "เฉพาะพนักงานแผนก QA เท่านั้นที่สามารถยกเลิกการรับฉลากได้",
+        confirmButtonText: "รับทราบ",
+        confirmButtonColor: "#0057B8",
+      });
+      return;
+    }
 
-const unmarkReceived = async (order: OrderInterface) => {
-  if (!isQA) {
-    AppSwal.fire({
-      icon: "error",
-      title: "ไม่มีสิทธิ์",
-      text: "เฉพาะพนักงานแผนก QA เท่านั้นที่สามารถยกเลิกการรับฉลากได้",
-      confirmButtonText: "รับทราบ",
-      confirmButtonColor: "#0057B8",
-    });
-    return;
-  }
-
-  if (
-    order.received_by_user_id &&
-    order.received_by_user_id !== currentUserId
-  ) {
-    AppSwal.fire({
-      icon: "error",
-      title: "ไม่มีสิทธิ์ยกเลิก",
-      html: `
+    if (
+      order.received_by_user_id &&
+      order.received_by_user_id !== currentUserId
+    ) {
+      AppSwal.fire({
+        icon: "error",
+        title: "ไม่มีสิทธิ์ยกเลิก",
+        html: `
         <div class="text-sm text-gray-600 space-y-1 text-left">
           <p>คำสั่งนี้ถูกยืนยันรับโดย <b>${order.received_by || "ไม่ระบุ"}</b></p>
           <p class="mt-2 text-[#C8102E] font-medium">เฉพาะผู้ที่กดรับฉลากเท่านั้นที่สามารถยกเลิกได้</p>
         </div>
       `,
-      confirmButtonText: "รับทราบ",
-      confirmButtonColor: "#0057B8",
+        confirmButtonText: "รับทราบ",
+        confirmButtonColor: "#0057B8",
+      });
+      return;
+    }
+
+    const result = await AppSwal.fire({
+      title: "ยกเลิกการรับฉลาก?",
+      text: `คุณต้องการยกเลิกสถานะ "รับฉลากแล้ว" ของ ${order.product_name} (ล็อต ${order.lot_number}) ใช่หรือไม่?`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#C8102E",
+      cancelButtonColor: "#75787B",
+      confirmButtonText: "ใช่, ยกเลิก",
+      cancelButtonText: "ปิด",
     });
-    return;
-  }
 
-  const result = await AppSwal.fire({
-    title: "ยกเลิกการรับฉลาก?",
-    text: `คุณต้องการยกเลิกสถานะ "รับฉลากแล้ว" ของ ${order.product_name} (ล็อต ${order.lot_number}) ใช่หรือไม่?`,
-    icon: "warning",
-    showCancelButton: true,
-    confirmButtonColor: "#C8102E",
-    cancelButtonColor: "#75787B",
-    confirmButtonText: "ใช่, ยกเลิก",
-    cancelButtonText: "ปิด",
-  });
+    if (!result.isConfirmed) return;
 
-  if (!result.isConfirmed) return;
+    try {
+      const { error } = await supabase
+        .from("orders")
+        .update({
+          is_received: false,
+          received_by: null,
+          received_by_user_id: null,
+          received_at: null,
+          kpi_late_reason: null,
+          kpi_late_note: null,
+          kpi_excluded: false,
+          kpi_reason_updated_at: null,
+          kpi_reason_updated_by: null,
+        })
+        .eq("id", order.id);
 
-  try {
-    const { error } = await supabase
-      .from("orders")
-      .update({
-        is_received: false,
-        received_by: null,
-        received_by_user_id: null,
-        received_at: null,
-        kpi_late_reason: null,
-        kpi_late_note: null,
-        kpi_excluded: false,
-        kpi_reason_updated_at: null,
-        kpi_reason_updated_by: null,
-      })
-      .eq("id", order.id);
+      if (error) throw error;
 
-    if (error) throw error;
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                is_received: false,
+                received_by: null,
+                received_by_user_id: null,
+                received_at: null,
+                kpi_late_reason: null,
+                kpi_late_note: null,
+                kpi_excluded: false,
+              }
+            : o,
+        ),
+      );
 
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === order.id
-          ? {
-              ...o,
-              is_received: false,
-              received_by: null,
-              received_by_user_id: null,
-              received_at: null,
-              kpi_late_reason: null,
-              kpi_late_note: null,
-              kpi_excluded: false,
-            }
-          : o,
-      ),
-    );
+      AppSwal.fire({
+        icon: "success",
+        title: "ยกเลิกการรับฉลากสำเร็จ",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch {
+      AppSwal.fire({
+        icon: "error",
+        title: "ยกเลิกไม่สำเร็จ",
+        text: "กรุณาลองใหม่อีกครั้ง",
+      });
+    }
+  };
 
-    AppSwal.fire({
-      icon: "success",
-      title: "ยกเลิกการรับฉลากสำเร็จ",
-      timer: 1500,
-      showConfirmButton: false,
-    });
-  } catch {
-    AppSwal.fire({
-      icon: "error",
-      title: "ยกเลิกไม่สำเร็จ",
-      text: "กรุณาลองใหม่อีกครั้ง",
-    });
-  }
-};
-
-const updateLateReason = async (order: OrderInterface) => {
-  if (!isAdmin) return;
+  const updateLateReason = async (order: OrderInterface) => {
+    if (!isAdmin) return;
 
     const formValues = await promptLateReason(order);
-  if (!formValues) return;
+    if (!formValues) return;
 
-  try {
-    const nowIso = new Date().toISOString();
-    const updaterName = getCurrentUserIdentifier();
+    try {
+      const nowIso = new Date().toISOString();
+      const updaterName = getCurrentUserIdentifier();
 
-    const { error } = await supabase
-      .from("orders")
-      .update({
-        kpi_late_reason: formValues.code,
-        kpi_late_note: formValues.note || null,
-        kpi_excluded: formValues.excludeFromKpi,
-        kpi_reason_updated_at: nowIso,
-        kpi_reason_updated_by: updaterName,
-      })
-      .eq("id", order.id);
+      const { error } = await supabase
+        .from("orders")
+        .update({
+          kpi_late_reason: formValues.code,
+          kpi_late_note: formValues.note || null,
+          kpi_excluded: formValues.excludeFromKpi,
+          kpi_reason_updated_at: nowIso,
+          kpi_reason_updated_by: updaterName,
+        })
+        .eq("id", order.id);
 
-    if (error) throw error;
+      if (error) throw error;
 
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === order.id
-          ? {
-              ...o,
-              kpi_late_reason: formValues.code,
-              kpi_late_note: formValues.note || null,
-              kpi_excluded: formValues.excludeFromKpi,
-            }
-          : o,
-      ),
-    );
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                kpi_late_reason: formValues.code,
+                kpi_late_note: formValues.note || null,
+                kpi_excluded: formValues.excludeFromKpi,
+              }
+            : o,
+        ),
+      );
 
-    AppSwal.fire({
-      icon: "success",
-      title: "บันทึกสาเหตุสำเร็จ",
-      timer: 1500,
-      showConfirmButton: false,
-    });
-  } catch {
-    AppSwal.fire({
-      icon: "error",
-      title: "บันทึกไม่สำเร็จ",
-      text: "กรุณาลองใหม่อีกครั้ง",
-    });
-  }
-};
+      AppSwal.fire({
+        icon: "success",
+        title: "บันทึกสาเหตุสำเร็จ",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch {
+      AppSwal.fire({
+        icon: "error",
+        title: "บันทึกไม่สำเร็จ",
+        text: "กรุณาลองใหม่อีกครั้ง",
+      });
+    }
+  };
 
   const handleCancelOrder = async (order: OrderInterface) => {
     // ✅ ตรวจสอบสิทธิ์การยกเลิก
@@ -2832,7 +2888,7 @@ const updateLateReason = async (order: OrderInterface) => {
       await AppSwal.fire({
         icon: "warning",
         title: "ยังยกเลิกคำสั่งไม่ได้",
-        text: "รายการนี้ตัดสต็อคกระดาษแล้ว กรุณายกเลิกการตัดสต็อคกระดาษก่อนยกเลิกคำสั่ง",
+        text: stockBlockedText(order, "ยกเลิกคำสั่ง"),
         confirmButtonText: "รับทราบ",
         confirmButtonColor: "#0057B8",
       });
@@ -2900,7 +2956,7 @@ const updateLateReason = async (order: OrderInterface) => {
     }
   };
 
-   const markNoFile = async (order: OrderInterface) => {
+  const markNoFile = async (order: OrderInterface) => {
     const result = await AppSwal.fire({
       title: "แจ้งเตือนไม่มีไฟล์?",
       text: 'ระบบจะแจ้งสถานะว่า "ไม่มีไฟล์" และหยุดนับถอยหลัง 2 ชม. ชั่วคราวจนกว่าจะยกเลิก',
@@ -2945,7 +3001,7 @@ const updateLateReason = async (order: OrderInterface) => {
     }
   };
 
-   const unmarkNoFile = async (order: OrderInterface) => {
+  const unmarkNoFile = async (order: OrderInterface) => {
     const result = await AppSwal.fire({
       title: "ยกเลิกการแจ้งเตือนไม่มีไฟล์?",
       text: 'สถานะ "ไม่มีไฟล์" จะถูกยกเลิก และระบบจะกลับมานับถอยหลัง 2 ชม. ต่อ',
@@ -2959,7 +3015,7 @@ const updateLateReason = async (order: OrderInterface) => {
 
     if (result.isConfirmed) {
       try {
-               const addedMs = order.no_file_started_at
+        const addedMs = order.no_file_started_at
           ? workingMsBetween(
               Date.parse(order.no_file_started_at),
               Date.now(),
@@ -3175,9 +3231,7 @@ const updateLateReason = async (order: OrderInterface) => {
         <>
           {thaiDate}
           <br />
-          <span className="text-sm opacity-75">
-            {gregorianDate}
-          </span>
+          <span className="text-sm opacity-75">{gregorianDate}</span>
         </>
       );
     } catch {
@@ -3338,20 +3392,22 @@ const updateLateReason = async (order: OrderInterface) => {
                     {String(countdown % 60).padStart(2, "0")}
                   </span>
                   {/* ปุ่ม refresh ทันที */}
-                 <button
-  type="button"
-  disabled={isRefreshing}
-  onClick={async () => {
-    await loadOrders(false);
-    setLastRefreshed(new Date());
-    setCountdown(240);
-  }}
-  className="inline-flex items-center gap-1 text-[10px] font-bold text-white/70 hover:text-white bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg border border-white/10 transition-all duration-200 disabled:opacity-50"
-  title="รีเฟรชทันที"
->
-  <RefreshCw className={`h-3 w-3 ${isRefreshing ? "animate-spin" : ""}`} />
-  {isRefreshing ? "กำลังรีเฟรช..." : "รีเฟรชเลย"}
-</button>
+                  <button
+                    type="button"
+                    disabled={isRefreshing}
+                    onClick={async () => {
+                      await loadOrders(false);
+                      setLastRefreshed(new Date());
+                      setCountdown(240);
+                    }}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-white/70 hover:text-white bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg border border-white/10 transition-all duration-200 disabled:opacity-50"
+                    title="รีเฟรชทันที"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${isRefreshing ? "animate-spin" : ""}`}
+                    />
+                    {isRefreshing ? "กำลังรีเฟรช..." : "รีเฟรชเลย"}
+                  </button>
                 </div>
               </div>
             </div>
@@ -3431,77 +3487,80 @@ const updateLateReason = async (order: OrderInterface) => {
             </div>
           )}
           {isAdmin && pendingLateReasonOrders.length > 0 && (
-  <div className="w-full rounded-2xl border border-amber-300/30 bg-[#3B2600]/30 text-left">
-    <button
-      type="button"
-      onClick={() => setIsPendingLatePanelOpen((prev) => !prev)}
-      className="flex w-full flex-wrap items-center justify-between gap-3 p-3 text-left transition-colors hover:bg-white/5 md:px-4"
-      aria-expanded={isPendingLatePanelOpen}
-    >
-      <div className="flex items-center gap-2 text-amber-100">
-        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/20">
-          <Clock className="h-4 w-4 text-amber-300" />
-        </span>
-        <div>
-          <h2 className="text-sm font-black">คำสั่งเกิน 2 ชม. รอระบุสาเหตุ</h2>
-          <p className="text-[10px] text-amber-100/70">
-            กดเพื่อดูรายการและคลิกระบุสาเหตุ KPI
-          </p>
-        </div>
-      </div>
-      <div className="flex items-center gap-3">
-        <span className="rounded-full bg-amber-500 px-3 py-1 text-base font-black text-white">
-          {pendingLateReasonOrders.length} คำสั่ง
-        </span>
-        <ChevronDown
-          className={`h-4 w-4 text-amber-100 transition-transform ${
-            isPendingLatePanelOpen ? "rotate-180" : ""
-          }`}
-        />
-      </div>
-    </button>
-
-    {isPendingLatePanelOpen && (
-      <div className="border-t border-white/10 p-3 md:p-4">
-        <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
-          {pendingLateReasonOrders.map((order) => (
-            <div
-              key={order.id}
-              className="flex flex-col justify-between gap-2 rounded-xl border border-amber-300/25 bg-white/5 p-3 text-amber-50"
-            >
+            <div className="w-full rounded-2xl border border-amber-300/30 bg-[#3B2600]/30 text-left">
               <button
                 type="button"
-                onClick={() => focusOrder(order)}
-                className="min-w-0 text-left hover:underline"
-                title={`ไปยังคำสั่งล็อต ${order.lot_number}`}
+                onClick={() => setIsPendingLatePanelOpen((prev) => !prev)}
+                className="flex w-full flex-wrap items-center justify-between gap-3 p-3 text-left transition-colors hover:bg-white/5 md:px-4"
+                aria-expanded={isPendingLatePanelOpen}
               >
-                <div className="flex min-w-0 items-start justify-between gap-2">
-                  <span className="shrink-0 text-xs font-black">
-                    ล็อต {order.lot_number}
+                <div className="flex items-center gap-2 text-amber-100">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/20">
+                    <Clock className="h-4 w-4 text-amber-300" />
                   </span>
-                  <span className="min-w-0 truncate text-right text-[11px] font-semibold text-amber-100/90">
-                    {order.product_name}
-                  </span>
+                  <div>
+                    <h2 className="text-sm font-black">
+                      คำสั่งเกิน 2 ชม. รอระบุสาเหตุ
+                    </h2>
+                    <p className="text-[10px] text-amber-100/70">
+                      กดเพื่อดูรายการและคลิกระบุสาเหตุ KPI
+                    </p>
+                  </div>
                 </div>
-                <div className="mt-1.5 text-[10px] text-amber-100/70">
-                  รับฉลาก: {formatThaiDateTimeFromISO(order.received_at)}
+                <div className="flex items-center gap-3">
+                  <span className="rounded-full bg-amber-500 px-3 py-1 text-base font-black text-white">
+                    {pendingLateReasonOrders.length} คำสั่ง
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-amber-100 transition-transform ${
+                      isPendingLatePanelOpen ? "rotate-180" : ""
+                    }`}
+                  />
                 </div>
               </button>
 
-              <button
-                type="button"
-                onClick={() => updateLateReason(order)}
-                className="w-full rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-black text-amber-950 transition hover:bg-amber-300"
-              >
-                ระบุสาเหตุ
-              </button>
+              {isPendingLatePanelOpen && (
+                <div className="border-t border-white/10 p-3 md:p-4">
+                  <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+                    {pendingLateReasonOrders.map((order) => (
+                      <div
+                        key={order.id}
+                        className="flex flex-col justify-between gap-2 rounded-xl border border-amber-300/25 bg-white/5 p-3 text-amber-50"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => focusOrder(order)}
+                          className="min-w-0 text-left hover:underline"
+                          title={`ไปยังคำสั่งล็อต ${order.lot_number}`}
+                        >
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <span className="shrink-0 text-xs font-black">
+                              ล็อต {order.lot_number}
+                            </span>
+                            <span className="min-w-0 truncate text-right text-[11px] font-semibold text-amber-100/90">
+                              {order.product_name}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 text-[10px] text-amber-100/70">
+                            รับฉลาก:{" "}
+                            {formatThaiDateTimeFromISO(order.received_at)}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => updateLateReason(order)}
+                          className="w-full rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-black text-amber-950 transition hover:bg-amber-300"
+                        >
+                          ระบุสาเหตุ
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          ))}
-        </div>
-      </div>
-    )}
-  </div>
-)}
+          )}
         </div>
       </div>
       {filteredOrders.length === 0 ? (
@@ -3545,12 +3604,12 @@ const updateLateReason = async (order: OrderInterface) => {
               headerBgCls =
                 "bg-[#EAF3FC] border-b border-[#0057B8]/20 px-5 py-4.5 flex flex-col gap-3.5";
             }
-                        const isActiveUrgent = Boolean(
+            const isActiveUrgent = Boolean(
               order.is_urgent && !order.is_cancelled && !order.is_verified,
             );
 
             return (
-                         <div
+              <div
                 id={`order-card-${order.id}`}
                 key={order.id}
                 className={`
@@ -3595,9 +3654,12 @@ const updateLateReason = async (order: OrderInterface) => {
                               : "🔖 ปั๊มถุง"}
                           </span>
                         )}
-                                                {order.is_urgent && !order.is_cancelled && (
+                        {order.is_urgent && !order.is_cancelled && (
                           <span className="bg-[#C8102E] text-white text-[9.5px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider shrink-0 shadow-sm animate-pulse">
-                           🚨 {order.is_verified ? "งานด่วน" : urgentLabel(order.required_at)} 
+                            🚨{" "}
+                            {order.is_verified
+                              ? "งานด่วน"
+                              : urgentLabel(order.required_at)}
                           </span>
                         )}
                         {order.is_cancelled && (
@@ -3729,41 +3791,54 @@ const updateLateReason = async (order: OrderInterface) => {
                       </>
                     )}
 
- {isQA && !order.is_cancelled && order.is_verified && (
-  !order.is_received ? (
-    <button
-      type="button"
-      onClick={() => markReceived(order)}
-      className="group/btn relative inline-flex h-8 items-center gap-1.5 overflow-hidden rounded-xl bg-gradient-to-r from-[#00B398] to-[#008C78] px-3 text-[11px] font-bold tracking-wide text-white shadow-sm shadow-[#00B398]/25 ring-1 ring-inset ring-white/20 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-[#00B398]/35 active:translate-y-0 active:scale-[0.97] focus:outline-none focus:ring-2 focus:ring-[#00B398]/40 focus:ring-offset-1"
-      title="ยืนยันรับฉลากแล้ว (QA)"
-    >
-      {/* Subtle sheen animation on hover */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-700 group-hover/btn:translate-x-full"
-      />
-      <PackageCheck className="relative h-3.5 w-3.5 transition-transform duration-200 group-hover/btn:scale-110" />
-      <span className="relative whitespace-nowrap">รับฉลากแล้ว</span>
-    </button>
-  ) : (
-    <div className="inline-flex h-8 items-center overflow-hidden rounded-xl border border-[#00B398]/30 bg-[#E6F8F4] pl-2.5 pr-1 shadow-xs">
-      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#006B5C]">
-        <CheckCircle2 className="h-3.5 w-3.5 text-[#00B398]" />
-        <span className="whitespace-nowrap">รับแล้ว</span>
-      </span>
-      <span className="mx-1.5 h-3.5 w-px bg-[#00B398]/20" aria-hidden="true" />
-      <button
-        type="button"
-        onClick={() => unmarkReceived(order)}
-        className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[#5F6B70] transition-colors duration-200 hover:bg-[#FCEAEC] hover:text-[#C8102E] active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#C8102E]/30"
-        title="ยกเลิกสถานะรับฉลาก"
-        aria-label="ยกเลิกสถานะรับฉลาก"
-      >
-        <Undo className="h-3.5 w-3.5" />
-      </button>
-    </div>
-  )
-)}
+                    {isQA &&
+                      !order.is_cancelled &&
+                      order.is_verified &&
+                      (!order.is_received ? (
+                        <button
+                          type="button"
+                          onClick={() => markReceived(order)}
+                          className="group/btn relative inline-flex h-8 items-center gap-1.5 overflow-hidden rounded-xl bg-gradient-to-r from-[#00B398] to-[#008C78] px-3 text-[11px] font-bold tracking-wide text-white shadow-sm shadow-[#00B398]/25 ring-1 ring-inset ring-white/20 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-[#00B398]/35 active:translate-y-0 active:scale-[0.97] focus:outline-none focus:ring-2 focus:ring-[#00B398]/40 focus:ring-offset-1"
+                          title="ยืนยันรับฉลากแล้ว (QA)"
+                        >
+                          {/* Subtle sheen animation on hover */}
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-700 group-hover/btn:translate-x-full"
+                          />
+                          <PackageCheck className="relative h-3.5 w-3.5 transition-transform duration-200 group-hover/btn:scale-110" />
+                          <span className="relative whitespace-nowrap">
+                            รับฉลากแล้ว
+                          </span>
+                        </button>
+                      ) : (
+                        <div
+                          className={`inline-flex h-8 items-center overflow-hidden rounded-xl border border-[#00B398]/30 bg-[#E6F8F4] pl-2.5 shadow-xs ${isUndoReceiveLocked(order) ? "pr-2.5" : "pr-1"}`}
+                        >
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#006B5C]">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#00B398]" />
+                            <span className="whitespace-nowrap">รับแล้ว</span>
+                          </span>
+                          {!isUndoReceiveLocked(order) && (
+                            <>
+                              <span
+                                className="mx-1.5 h-3.5 w-px bg-[#00B398]/20"
+                                aria-hidden="true"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => unmarkReceived(order)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[#5F6B70] transition-colors duration-200 hover:bg-[#FCEAEC] hover:text-[#C8102E] active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#C8102E]/30"
+                                title="ยกเลิกสถานะรับฉลาก"
+                                aria-label="ยกเลิกสถานะรับฉลาก"
+                              >
+                                <Undo className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      ))}
+
                     {!order.is_cancelled &&
                       !order.is_verified &&
                       (isAdmin ||
@@ -3780,14 +3855,16 @@ const updateLateReason = async (order: OrderInterface) => {
                     {isAdmin &&
                       !order.is_cancelled &&
                       (hasStockReconciliation(order) ? (
-                        <button
-                          type="button"
-                          onClick={() => undoReconcile(order)}
-                          className="w-8 h-8 rounded-lg bg-transparent text-[#C8102E] hover:bg-[#FCEAEC] border border-transparent hover:border-[#C8102E]/20 flex items-center justify-center transition-all duration-200"
-                          title="ยกเลิกการตัดสต็อคกระดาษ"
-                        >
-                          <Undo className="w-4 h-4" />
-                        </button>
+                        !isUndoStockLocked(order) && (
+                          <button
+                            type="button"
+                            onClick={() => undoReconcile(order)}
+                            className="w-8 h-8 rounded-lg bg-transparent text-[#C8102E] hover:bg-[#FCEAEC] border border-transparent hover:border-[#C8102E]/20 flex items-center justify-center transition-all duration-200"
+                            title="ยกเลิกการตัดสต็อคกระดาษ"
+                          >
+                            <Undo className="w-4 h-4" />
+                          </button>
+                        )
                       ) : (
                         <button
                           type="button"
@@ -3821,15 +3898,15 @@ const updateLateReason = async (order: OrderInterface) => {
                           <X className="w-4 h-4" />
                         </button>
                       )}
-                      <button
-  type="button"
-  onClick={() => setExpandedOrder(order)}
-  className="w-8 h-8 rounded-lg text-[#00263A] hover:bg-white flex items-center justify-center"
-  title="ดูรายละเอียด"
-  aria-label="ดูรายละเอียด"
->
-  <Maximize2 className="w-4 h-4" />
-</button>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedOrder(order)}
+                      className="w-8 h-8 rounded-lg text-[#00263A] hover:bg-white flex items-center justify-center"
+                      title="ดูรายละเอียด"
+                      aria-label="ดูรายละเอียด"
+                    >
+                      <Maximize2 className="w-4 h-4" />
+                    </button>
                     {isAdmin && order.is_cancelled && (
                       <button
                         type="button"
@@ -3852,94 +3929,113 @@ const updateLateReason = async (order: OrderInterface) => {
                     )}
                   </div>
                 </div>
-              <div className="p-5 flex-1 space-y-4">
- {isAdmin &&
-  Date.parse(order.created_at) >= COUNTDOWN_START &&
-  order.order_type === "พิมพ์ฉลาก" &&
-  !order.is_cancelled &&
-  !order.is_urgent &&
-  /^(PD|QA)/i.test(order.created_by_department?.trim() ?? "") && (() => {
-    const elapsedMs = getEffectiveWorkingMs(
-      order,
-      holidays ?? new Set(),
-      order.received_at ? Date.parse(order.received_at) : Date.now(),
-    );
-    const isLate = elapsedMs > LABEL_LIMIT_MS;
-    const canShowLateReason = Boolean(order.received_at) && isLate;
-    const reasonOpt = order.kpi_late_reason
-      ? getLateReasonOption(order.kpi_late_reason)
-      : null;
+                <div className="p-5 flex-1 space-y-4">
+                  {isAdmin &&
+                    Date.parse(order.created_at) >= COUNTDOWN_START &&
+                    order.order_type === "พิมพ์ฉลาก" &&
+                    !order.is_cancelled &&
+                    !order.is_urgent &&
+                    /^(PD|QA)/i.test(
+                      order.created_by_department?.trim() ?? "",
+                    ) &&
+                    (() => {
+                      const elapsedMs = getEffectiveWorkingMs(
+                        order,
+                        holidays ?? new Set(),
+                        order.received_at
+                          ? Date.parse(order.received_at)
+                          : Date.now(),
+                      );
+                      const isLate = elapsedMs > LABEL_LIMIT_MS;
+                      const canShowLateReason =
+                        Boolean(order.received_at) && isLate;
+                      const reasonOpt = order.kpi_late_reason
+                        ? getLateReasonOption(order.kpi_late_reason)
+                        : null;
 
-    return (
-      <>
-        <LabelCountdown
-          createdAt={order.created_at}
-          receivedAt={order.received_at}
-          holidays={holidays}
-          isNoFile={order.is_no_file}
-          noFileStartedAt={order.no_file_started_at}
-          noFilePausedMs={order.no_file_paused_ms}
-        />
+                      return (
+                        <>
+                          <LabelCountdown
+                            createdAt={order.created_at}
+                            receivedAt={order.received_at}
+                            holidays={holidays}
+                            isNoFile={order.is_no_file}
+                            noFileStartedAt={order.no_file_started_at}
+                            noFilePausedMs={order.no_file_paused_ms}
+                          />
 
-        {canShowLateReason && (
-          <div
-            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-              reasonOpt
-                ? reasonOpt.excludeFromKpi
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-rose-200 bg-rose-50 text-rose-800"
-                : "border-amber-300 bg-amber-50 text-amber-800"
-            }`}
-          >
-            <div className="min-w-0">
-              <div className="font-bold">
-                {reasonOpt
-                  ? `${reasonOpt.excludeFromKpi ? "🟢 ยกเว้น KPI" : "🔴 นับ KPI"}: ${reasonOpt.label}`
-                  : "⚠️ เกิน 2 ชม. — ยังไม่ได้ระบุสาเหตุ"}
-              </div>
-              {order.kpi_late_note && (
-                <div className="mt-0.5 truncate opacity-80">
-                  หมายเหตุ: {order.kpi_late_note}
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => updateLateReason(order)}
-              className="shrink-0 rounded-lg border border-current/20 bg-white px-2.5 py-1 text-[11px] font-bold shadow-xs transition hover:bg-white/80"
-            >
-              {reasonOpt ? "แก้ไข" : "ระบุสาเหตุ"}
-            </button>
-          </div>
-        )}
-      </>
-    );
-  })()}
-{order.is_urgent && order.required_at && !order.is_cancelled && (
-  <UrgentCountdown
-    createdAt={order.created_at}
-    requiredAt={order.required_at}
-    receivedAt={order.received_at}
-  />
-)}
-{isAdmin && holidays && order.is_urgent && !order.is_cancelled && order.received_at &&
-  isOrderLate(order, Date.parse(order.received_at), holidays) && (
-    <button type="button" onClick={() => updateLateReason(order)}
-      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-bold">
-      {order.kpi_late_reason
-        ? `${order.kpi_excluded ? "🟢 ยกเว้น KPI" : "🔴 นับ KPI"}: ${getLateReasonOption(order.kpi_late_reason)?.label}`
-        : "⚠️ เกินกำหนด กดเพื่อระบุสาเหตุ"}
-    </button>
-  )}
+                          {canShowLateReason && (
+                            <div
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                                reasonOpt
+                                  ? reasonOpt.excludeFromKpi
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                    : "border-rose-200 bg-rose-50 text-rose-800"
+                                  : "border-amber-300 bg-amber-50 text-amber-800"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold">
+                                  {reasonOpt
+                                    ? `${reasonOpt.excludeFromKpi ? "🟢 ยกเว้น KPI" : "🔴 นับ KPI"}: ${reasonOpt.label}`
+                                    : "⚠️ เกิน 2 ชม. — ยังไม่ได้ระบุสาเหตุ"}
+                                </div>
+                                {order.kpi_late_note && (
+                                  <div className="mt-0.5 truncate opacity-80">
+                                    หมายเหตุ: {order.kpi_late_note}
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => updateLateReason(order)}
+                                className="shrink-0 rounded-lg border border-current/20 bg-white px-2.5 py-1 text-[11px] font-bold shadow-xs transition hover:bg-white/80"
+                              >
+                                {reasonOpt ? "แก้ไข" : "ระบุสาเหตุ"}
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  {order.is_urgent &&
+                    order.required_at &&
+                    !order.is_cancelled && (
+                      <UrgentCountdown
+                        createdAt={order.created_at}
+                        requiredAt={order.required_at}
+                        receivedAt={order.received_at}
+                      />
+                    )}
+                  {isAdmin &&
+                    holidays &&
+                    order.is_urgent &&
+                    !order.is_cancelled &&
+                    order.received_at &&
+                    isOrderLate(
+                      order,
+                      Date.parse(order.received_at),
+                      holidays,
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => updateLateReason(order)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-bold"
+                      >
+                        {order.kpi_late_reason
+                          ? `${order.kpi_excluded ? "🟢 ยกเว้น KPI" : "🔴 นับ KPI"}: ${getLateReasonOption(order.kpi_late_reason)?.label}`
+                          : "⚠️ เกินกำหนด กดเพื่อระบุสาเหตุ"}
+                      </button>
+                    )}
 
-  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 sm:gap-4 text-[13px]">
-    <span className="text-[#5F6B70] font-bold uppercase tracking-wider text-[11px] shrink-0">
-      เวลาสั่ง (Order Time):
-    </span>
-    <span className="font-bold text-slate-700 sm:text-right">
-      {formatThaiDateTimeFromISO(order.created_at)}
-    </span>
-  </div>
+                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 sm:gap-4 text-[13px]">
+                    <span className="text-[#5F6B70] font-bold uppercase tracking-wider text-[11px] shrink-0">
+                      เวลาสั่ง (Order Time):
+                    </span>
+                    <span className="font-bold text-slate-700 sm:text-right">
+                      {formatThaiDateTimeFromISO(order.created_at)}
+                    </span>
+                  </div>
                   <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1 sm:gap-4 text-[13px]">
                     <span className="text-[#5F6B70] font-bold uppercase tracking-wider text-[11px] shrink-0">
                       ผู้สั่ง (Created By):
@@ -3993,20 +4089,25 @@ const updateLateReason = async (order: OrderInterface) => {
                         {printingDisplay.state === "ready" ? (
                           <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="flex min-w-0 max-w-full flex-col">
-                              {printingDisplay.text.split(/\r?\n/).map((line, index) => (
-                                <span
-                                  key={`${order.id}-${index}`}
-                                  className="max-w-full whitespace-pre-wrap break-normal font-sans text-lg font-bold leading-tight tabular-nums text-[#101820]"
-                                >
-                                  {line}
-                                </span>
-                              ))}
+                              {printingDisplay.text
+                                .split(/\r?\n/)
+                                .map((line, index) => (
+                                  <span
+                                    key={`${order.id}-${index}`}
+                                    className="max-w-full whitespace-pre-wrap break-normal font-sans text-lg font-bold leading-tight tabular-nums text-[#101820]"
+                                  >
+                                    {line}
+                                  </span>
+                                ))}
                             </span>
                             {isAdmin && (
                               <button
                                 type="button"
                                 onClick={() =>
-                                  void copyPrintText(order.id, printingDisplay.text)
+                                  void copyPrintText(
+                                    order.id,
+                                    printingDisplay.text,
+                                  )
                                 }
                                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-transparent text-[#0057B8]/60 transition-all duration-200 hover:border-[#0057B8]/15 hover:bg-[#EAF3FC] hover:text-[#0057B8]"
                                 aria-label="คัดลอกข้อความสำหรับพิมพ์"
@@ -4146,15 +4247,17 @@ const updateLateReason = async (order: OrderInterface) => {
                         {formatThaiDateTimeFromISO(order.verified_at)}
                       </span>
                       {order.is_received && (
-  <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-white/60 text-[#003B32] px-2.5 py-0.5 rounded-full border border-[#003B32]/15 mt-1">
-    <PackageCheck className="w-3.5 h-3.5" />
-    รับฉลากแล้วโดย:{" "}
-    {order.received_by && order.received_by.includes("(")
-      ? order.received_by.substring(0, order.received_by.indexOf("(")).trim()
-      : order.received_by || "-"}{" "}
-    ({formatThaiDateTimeFromISO(order.received_at)})
-  </span>
-)}
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-white/60 text-[#003B32] px-2.5 py-0.5 rounded-full border border-[#003B32]/15 mt-1">
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          รับฉลากแล้วโดย:{" "}
+                          {order.received_by && order.received_by.includes("(")
+                            ? order.received_by
+                                .substring(0, order.received_by.indexOf("("))
+                                .trim()
+                            : order.received_by || "-"}{" "}
+                          ({formatThaiDateTimeFromISO(order.received_at)})
+                        </span>
+                      )}
                     </div>
                   ) : order.is_no_file ? (
                     <span className="flex items-center justify-center gap-2 text-sm">
@@ -4269,7 +4372,9 @@ const updateLateReason = async (order: OrderInterface) => {
                     </dd>
                   </div>
                   <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3">
-                    <dt className="min-w-0 text-[#5F6B70]">รูปแบบวันหมดอายุจริง</dt>
+                    <dt className="min-w-0 text-[#5F6B70]">
+                      รูปแบบวันหมดอายุจริง
+                    </dt>
                     <dd className="min-w-0 break-words font-bold text-[#00263A] sm:text-right">
                       {editingCanonicalSnapshot?.valid
                         ? editingCanonicalSnapshot.actualExpiryOffsetDays === -1
@@ -4285,12 +4390,16 @@ const updateLateReason = async (order: OrderInterface) => {
                         ? "ข้อมูลไม่ถูกต้อง"
                         : editingPrintingConfig === null
                           ? "ยังไม่ได้กำหนด"
-                          : PRINTING_PRESET_LABELS[editingPrintingConfig.preset]}
+                          : PRINTING_PRESET_LABELS[
+                              editingPrintingConfig.preset
+                            ]}
                     </dd>
                   </div>
                   {editingHasPrintedExpiry && (
                     <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3">
-                      <dt className="min-w-0 text-[#5F6B70]">วันที่ EXP ที่พิมพ์</dt>
+                      <dt className="min-w-0 text-[#5F6B70]">
+                        วันที่ EXP ที่พิมพ์
+                      </dt>
                       <dd className="min-w-0 break-words font-bold text-[#00263A] sm:text-right">
                         {editingPrintingConfig?.exp_offset_days === -1
                           ? "ก่อนวันหมดอายุจริง 1 วัน"
@@ -4300,12 +4409,18 @@ const updateLateReason = async (order: OrderInterface) => {
                   )}
                 </dl>
                 {!editingCanonicalSnapshot?.valid && (
-                  <p className="mt-3 rounded-lg border border-[#C8102E]/25 bg-[#FCEAEC] px-2.5 py-2 font-semibold text-[#9B0B23]" role="alert">
+                  <p
+                    className="mt-3 rounded-lg border border-[#C8102E]/25 bg-[#FCEAEC] px-2.5 py-2 font-semibold text-[#9B0B23]"
+                    role="alert"
+                  >
                     {editingCanonicalSnapshot?.message}
                   </p>
                 )}
                 {!editingPrintingSnapshot?.valid && (
-                  <p className="mt-3 rounded-lg border border-[#C8102E]/25 bg-[#FCEAEC] px-2.5 py-2 font-semibold text-[#9B0B23]" role="alert">
+                  <p
+                    className="mt-3 rounded-lg border border-[#C8102E]/25 bg-[#FCEAEC] px-2.5 py-2 font-semibold text-[#9B0B23]"
+                    role="alert"
+                  >
                     {editingPrintingSnapshot?.message}
                   </p>
                 )}
@@ -4373,7 +4488,7 @@ const updateLateReason = async (order: OrderInterface) => {
                 </div>
               </div>
 
-                            {/* ความเร่งด่วน */}
+              {/* ความเร่งด่วน */}
               <div className="min-w-0 space-y-1.5">
                 <label className="block text-sm font-bold text-slate-500 uppercase tracking-wider">
                   ความเร่งด่วน (Priority)
@@ -4414,7 +4529,7 @@ const updateLateReason = async (order: OrderInterface) => {
                       }`}
                     />
                   </span>
-                                </button>
+                </button>
 
                 {editingOrder.is_urgent && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -4425,11 +4540,19 @@ const updateLateReason = async (order: OrderInterface) => {
                       onChange={(e) => setDue({ ...due, date: e.target.value })}
                       className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3"
                     />
-                    <DigitBox label="ชั่วโมง" max={23} value={due.hour}
-                      onChange={(hour) => setDue((p) => ({ ...p, hour }))} />
+                    <DigitBox
+                      label="ชั่วโมง"
+                      max={23}
+                      value={due.hour}
+                      onChange={(hour) => setDue((p) => ({ ...p, hour }))}
+                    />
                     <span className="font-bold">:</span>
-                    <DigitBox label="นาที" max={59} value={due.minute}
-                      onChange={(minute) => setDue((p) => ({ ...p, minute }))} />
+                    <DigitBox
+                      label="นาที"
+                      max={59}
+                      value={due.minute}
+                      onChange={(minute) => setDue((p) => ({ ...p, minute }))}
+                    />
                   </div>
                 )}
               </div>
@@ -4471,8 +4594,12 @@ const updateLateReason = async (order: OrderInterface) => {
                   className="min-h-11 w-full min-w-0 px-4 py-3 text-base font-medium text-[#101820] bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0057B8] focus:ring-4 focus:ring-[#0057B8]/10 transition-all duration-200 shadow-sm disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                 />
                 {!editingCanonicalSnapshot?.valid && (
-                  <p className="mt-2 text-xs font-semibold text-[#C8102E]" role="alert">
-                    ไม่สามารถแก้ไขวันที่ผลิตได้จนกว่าจะตรวจสอบข้อมูลผลิตภัณฑ์ของ Order นี้
+                  <p
+                    className="mt-2 text-xs font-semibold text-[#C8102E]"
+                    role="alert"
+                  >
+                    ไม่สามารถแก้ไขวันที่ผลิตได้จนกว่าจะตรวจสอบข้อมูลผลิตภัณฑ์ของ
+                    Order นี้
                   </p>
                 )}
                 {editingOrder.expiry_date && (
@@ -4484,7 +4611,10 @@ const updateLateReason = async (order: OrderInterface) => {
               </div>
 
               {editingOrder.production_date && editingOrder.expiry_date && (
-                <section className="w-full min-w-0 rounded-xl border border-[#0057B8]/15 bg-[#EAF3FC] p-3 text-[12px]" aria-live="polite">
+                <section
+                  className="w-full min-w-0 rounded-xl border border-[#0057B8]/15 bg-[#EAF3FC] p-3 text-[12px]"
+                  aria-live="polite"
+                >
                   <h3 className="font-black uppercase tracking-wider text-[#00263A]">
                     วันที่และข้อความสำหรับพิมพ์
                   </h3>
@@ -4492,7 +4622,9 @@ const updateLateReason = async (order: OrderInterface) => {
                     <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3">
                       <dt className="min-w-0 text-[#5F6B70]">วันที่ผลิต</dt>
                       <dd className="min-w-0 break-words font-bold text-[#00263A] sm:text-right">
-                        {formatCalendarDateForSummary(editingOrder.production_date)}
+                        {formatCalendarDateForSummary(
+                          editingOrder.production_date,
+                        )}
                       </dd>
                     </div>
                     <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3">
@@ -4503,10 +4635,13 @@ const updateLateReason = async (order: OrderInterface) => {
                     </div>
                   </dl>
                   <div className="mt-3 border-t border-[#0057B8]/15 pt-3">
-                    <p className="font-semibold text-[#5F6B70]">รูปแบบที่ต้องพิมพ์</p>
+                    <p className="font-semibold text-[#5F6B70]">
+                      รูปแบบที่ต้องพิมพ์
+                    </p>
                     {!editingPrintingSnapshot?.valid && (
                       <p className="mt-1 font-semibold text-[#C8102E]">
-                        ไม่สามารถสร้างตัวอย่างการพิมพ์ได้ กรุณาตรวจสอบข้อมูลผลิตภัณฑ์ของ Order นี้
+                        ไม่สามารถสร้างตัวอย่างการพิมพ์ได้
+                        กรุณาตรวจสอบข้อมูลผลิตภัณฑ์ของ Order นี้
                       </p>
                     )}
                     {editingPrintingPreview?.status === "ready" && (
@@ -4515,7 +4650,9 @@ const updateLateReason = async (order: OrderInterface) => {
                       </p>
                     )}
                     {editingPrintingPreview?.status === "not_configured" && (
-                      <p className="mt-1 text-[#5F6B70]">ยังไม่ได้กำหนดรูปแบบการพิมพ์</p>
+                      <p className="mt-1 text-[#5F6B70]">
+                        ยังไม่ได้กำหนดรูปแบบการพิมพ์
+                      </p>
                     )}
                     {editingPrintingPreview?.status === "incomplete" && (
                       <p className="mt-1 font-semibold text-[#A88700]">
@@ -4525,7 +4662,8 @@ const updateLateReason = async (order: OrderInterface) => {
                     {(editingPrintingPreview?.status === "invalid_config" ||
                       editingPrintingPreview?.status === "invalid_input") && (
                       <p className="mt-1 font-semibold text-[#C8102E]">
-                        ไม่สามารถสร้างตัวอย่างการพิมพ์ได้ กรุณาตรวจสอบข้อมูลผลิตภัณฑ์ของ Order นี้
+                        ไม่สามารถสร้างตัวอย่างการพิมพ์ได้
+                        กรุณาตรวจสอบข้อมูลผลิตภัณฑ์ของ Order นี้
                       </p>
                     )}
                   </div>
@@ -4568,8 +4706,6 @@ const updateLateReason = async (order: OrderInterface) => {
         </div>
       )}
 
-      
-
       {isAdmin && stockDetailOrder && (
         <Modal
           id="stock-detail-modal"
@@ -4581,7 +4717,8 @@ const updateLateReason = async (order: OrderInterface) => {
             const goodA3 = stockDetailOrder.good_a3 || 0;
             const wasteA3 = stockDetailOrder.waste_a3 || 0;
             const totalSheets = goodA3 + wasteA3;
-            const qtyPerA3 = productMetaMap[stockDetailOrder.product_id]?.qtyPerA3 || 0;
+            const qtyPerA3 =
+              productMetaMap[stockDetailOrder.product_id]?.qtyPerA3 || 0;
             const excessQty = Math.max(
               0,
               goodA3 * qtyPerA3 -
@@ -4669,217 +4806,280 @@ const updateLateReason = async (order: OrderInterface) => {
         >
           <div className="space-y-4">
             <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-  <div className="flex flex-wrap items-start justify-between gap-2">
-    <div className="min-w-0">
-      <span className="inline-block rounded-lg border border-[#0057B8]/15 bg-[#EAF3FC] px-2 py-0.5 font-mono text-[11px] font-black text-[#0057B8]">
-        ล็อต {reconcilingOrder.lot_number?.trim() || "-"}
-      </span>
-      <h3 className="mt-1.5 text-base font-extrabold leading-snug text-[#00263A]">
-        {reconcilingOrder.product_name}
-      </h3>
-      <p className="mt-0.5 text-[12.5px] text-slate-600">
-        ผลิต {formatCalendarDateForSummary(reconcilingOrder.production_date)}
-        {" · "}หมดอายุ {formatCalendarDateForSummary(reconcilingOrder.expiry_date)}
-      </p>
-    </div>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="inline-block rounded-lg border border-[#0057B8]/15 bg-[#EAF3FC] px-2 py-0.5 font-mono text-[11px] font-black text-[#0057B8]">
+                    ล็อต {reconcilingOrder.lot_number?.trim() || "-"}
+                  </span>
+                  <h3 className="mt-1.5 text-base font-extrabold leading-snug text-[#00263A]">
+                    {reconcilingOrder.product_name}
+                  </h3>
+                  <p className="mt-0.5 text-[12.5px] text-slate-600">
+                    ผลิต{" "}
+                    {formatCalendarDateForSummary(
+                      reconcilingOrder.production_date,
+                    )}
+                    {" · "}หมดอายุ{" "}
+                    {formatCalendarDateForSummary(reconcilingOrder.expiry_date)}
+                  </p>
+                </div>
 
-    <div className="shrink-0 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-right">
-      <div className="text-[11px] font-bold text-slate-500">จำนวนสั่งทำ</div>
-      <div className="text-xl font-extrabold tabular-nums text-[#00263A]">
-        {reconcileCalculation.target.toLocaleString()}{" "}
-        <span className="text-xs font-bold text-slate-500">ชิ้น</span>
-      </div>
-    </div>
-  </div>
+                <div className="shrink-0 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-right">
+                  <div className="text-[11px] font-bold text-slate-500">
+                    จำนวนสั่งทำ
+                  </div>
+                  <div className="text-xl font-extrabold tabular-nums text-[#00263A]">
+                    {reconcileCalculation.target.toLocaleString()}{" "}
+                    <span className="text-xs font-bold text-slate-500">
+                      ชิ้น
+                    </span>
+                  </div>
+                </div>
+              </div>
 
-  <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-2.5 text-[12.5px]">
-    <div>
-      <span className="text-slate-500">ประเภทกระดาษ: </span>
-      <b className="text-[#0057B8]">{reconcileCalculation.paperType}</b>
-    </div>
-    <div className="text-right">
-      <span className="text-slate-500">อัตราส่วน: </span>
-      <b className="text-[#00263A]">{reconcileCalculation.qtyPerA3} ชิ้น/ใบ</b>
-    </div>
-  </div>
-</div>
-        {reconcileCalculation.excessAllowed &&
-  (excessAvailableWarning ||
-    reconcileCalculation.excessBlocked ||
-    reconcileCalculation.excessBoxPlan.showStockSummary) && (
-  <div>
-    <h3 className="text-xl font-extrabold text-[#00263A]">ฉลากเกิน</h3>
-    <p className="text-[13px] text-slate-600">
-      ล็อต <b className="text-[#00263A]">{reconcilingOrder.lot_number?.trim() || "-"}</b>
-      {" · "}ผลิต {formatCalendarDateForSummary(reconcilingOrder.production_date)}
-      {" · "}หมดอายุ {formatCalendarDateForSummary(reconcilingOrder.expiry_date)}
-    </p>
-  </div>
-)}
+              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-2.5 text-[12.5px]">
+                <div>
+                  <span className="text-slate-500">ประเภทกระดาษ: </span>
+                  <b className="text-[#0057B8]">
+                    {reconcileCalculation.paperType}
+                  </b>
+                </div>
+                <div className="text-right">
+                  <span className="text-slate-500">อัตราส่วน: </span>
+                  <b className="text-[#00263A]">
+                    {reconcileCalculation.qtyPerA3} ชิ้น/ใบ
+                  </b>
+                </div>
+              </div>
+            </div>
+            {reconcileCalculation.excessAllowed &&
+              (excessAvailableWarning ||
+                reconcileCalculation.excessBlocked ||
+                reconcileCalculation.excessBoxPlan.showStockSummary) && (
+                <div>
+                  <h3 className="text-xl font-extrabold text-[#00263A]">
+                    ฉลากเกิน
+                  </h3>
+                  <p className="text-[13px] text-slate-600">
+                    ล็อต{" "}
+                    <b className="text-[#00263A]">
+                      {reconcilingOrder.lot_number?.trim() || "-"}
+                    </b>
+                    {" · "}ผลิต{" "}
+                    {formatCalendarDateForSummary(
+                      reconcilingOrder.production_date,
+                    )}
+                    {" · "}หมดอายุ{" "}
+                    {formatCalendarDateForSummary(reconcilingOrder.expiry_date)}
+                  </p>
+                </div>
+              )}
 
-{excessAvailableWarning && (
-  <div className="rounded-2xl border border-[#F2A370] bg-[#FFF0E7] p-4 text-sm text-[#8A3B00]">
-    <b>ดึงยอดคลังไม่สำเร็จ</b>
-    <p>ระบบใช้ 0 ชิ้นในการคำนวณ กรุณาตรวจสอบอีกครั้ง</p>
-  </div>
-)}
+            {excessAvailableWarning && (
+              <div className="rounded-2xl border border-[#F2A370] bg-[#FFF0E7] p-4 text-sm text-[#8A3B00]">
+                <b>ดึงยอดคลังไม่สำเร็จ</b>
+                <p>ระบบใช้ 0 ชิ้นในการคำนวณ กรุณาตรวจสอบอีกครั้ง</p>
+              </div>
+            )}
 
-{reconcileCalculation.excessBlocked && (
-  <div className="rounded-2xl border border-[#C8102E] bg-[#FCEAEC] p-4 text-sm font-bold text-[#9B0B23]">
-    {reconcileCalculation.excessBlockedReason === "inconsistent"
-      ? "ข้อมูลฉลากเกินของออเดอร์นี้ไม่สอดคล้องกัน กรุณาติดต่อผู้ดูแลระบบ"
-      : "ไม่สามารถยกเลิก/แก้ไขได้ เพราะฉลากเกินจากรายการนี้ถูกใช้ไปแล้วบางส่วน"}
-  </div>
-)}
+            {reconcileCalculation.excessBlocked && (
+              <div className="rounded-2xl border border-[#C8102E] bg-[#FCEAEC] p-4 text-sm font-bold text-[#9B0B23]">
+                {reconcileCalculation.excessBlockedReason === "inconsistent"
+                  ? "ข้อมูลฉลากเกินของออเดอร์นี้ไม่สอดคล้องกัน กรุณาติดต่อผู้ดูแลระบบ"
+                  : "ไม่สามารถยกเลิก/แก้ไขได้ เพราะฉลากเกินจากรายการนี้ถูกใช้ไปแล้วบางส่วน"}
+              </div>
+            )}
 
-{reconcileCalculation.excessBoxPlan.showPaperBox && (
-  <div className="rounded-2xl border-2 border-[#0057B8]/25 bg-white p-4 text-sm shadow-sm">
-    <div className="flex items-center justify-between gap-3">
-      <div>
-        <div className="text-[13px] font-extrabold text-[#0057B8]">
-          {reconcileCalculation.excessBoxPlan.showUseBlock
-            ? "ขั้นที่ 2 · สั่งพิมพ์กระดาษ A3 จริง"
-            : "สั่งพิมพ์กระดาษ A3 จริง"}
-        </div>
-        <div className="mt-1 flex items-baseline gap-2 text-[#00263A]">
-          <span className="text-5xl font-black tabular-nums leading-none">
-            {reconcileCalculation.sheetsNeeded}
-          </span>
-          <span className="text-lg font-extrabold text-slate-600">ใบ</span>
-        </div>
-      </div>
+            {reconcileCalculation.excessBoxPlan.showPaperBox && (
+              <div className="rounded-2xl border-2 border-[#0057B8]/25 bg-white p-4 text-sm shadow-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[13px] font-extrabold text-[#0057B8]">
+                      {reconcileCalculation.excessBoxPlan.showUseBlock
+                        ? "ขั้นที่ 2 · สั่งพิมพ์กระดาษ A3 จริง"
+                        : "สั่งพิมพ์กระดาษ A3 จริง"}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2 text-[#00263A]">
+                      <span className="text-5xl font-black tabular-nums leading-none">
+                        {reconcileCalculation.sheetsNeeded}
+                      </span>
+                      <span className="text-lg font-extrabold text-slate-600">
+                        ใบ
+                      </span>
+                    </div>
+                  </div>
 
-      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-right">
-        <div className="text-[11px] font-bold text-slate-500">ประเภทกระดาษ</div>
-        <div className="text-sm font-extrabold text-[#0057B8]">
-          {reconcileCalculation.paperType}
-        </div>
-        <div className="text-[11px] font-bold text-slate-500">
-          ({reconcileCalculation.qtyPerA3} ชิ้น/ใบ)
-        </div>
-      </div>
-    </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-right">
+                    <div className="text-[11px] font-bold text-slate-500">
+                      ประเภทกระดาษ
+                    </div>
+                    <div className="text-sm font-extrabold text-[#0057B8]">
+                      {reconcileCalculation.paperType}
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-500">
+                      ({reconcileCalculation.qtyPerA3} ชิ้น/ใบ)
+                    </div>
+                  </div>
+                </div>
 
-    <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 text-[13px]">
-      <div className="flex justify-between gap-3 py-0.5">
-        <span className="text-slate-600">ยอดที่ต้องผลิตใหม่</span>
-        <b className="text-[#00263A] tabular-nums">
-          {reconcileCalculation.remainingTarget.toLocaleString()} ชิ้น
-        </b>
-      </div>
-      <div className="flex justify-between gap-3 py-0.5">
-        <span className="text-slate-600">จำนวนที่พิมพ์ได้จริง</span>
-        <b className="text-[#0057B8] tabular-nums">
-          {reconcileCalculation.totalPrinted.toLocaleString()} ชิ้น
-        </b>
-      </div>
-      {reconcileCalculation.excessQty > 0 && (
-        <div className="flex justify-between gap-3 py-0.5">
-          <span className="text-slate-600">เหลือเก็บเข้าคลัง (เกินใหม่)</span>
-          <b className="text-[#006B5C] tabular-nums">
-            +{reconcileCalculation.excessQty.toLocaleString()} ชิ้น
-          </b>
-        </div>
-      )}
-    </div>
-  </div>
-)}
+                <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 text-[13px]">
+                  <div className="flex justify-between gap-3 py-0.5">
+                    <span className="text-slate-600">ยอดที่ต้องผลิตใหม่</span>
+                    <b className="text-[#00263A] tabular-nums">
+                      {reconcileCalculation.remainingTarget.toLocaleString()}{" "}
+                      ชิ้น
+                    </b>
+                  </div>
+                  <div className="flex justify-between gap-3 py-0.5">
+                    <span className="text-slate-600">จำนวนที่พิมพ์ได้จริง</span>
+                    <b className="text-[#0057B8] tabular-nums">
+                      {reconcileCalculation.totalPrinted.toLocaleString()} ชิ้น
+                    </b>
+                  </div>
+                  {reconcileCalculation.excessQty > 0 && (
+                    <div className="flex justify-between gap-3 py-0.5">
+                      <span className="text-slate-600">
+                        เหลือเก็บเข้าคลัง (เกินใหม่)
+                      </span>
+                      <b className="text-[#006B5C] tabular-nums">
+                        +{reconcileCalculation.excessQty.toLocaleString()} ชิ้น
+                      </b>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
-{reconcileCalculation.excessBoxPlan.showUseBlock && (
-  <div className="rounded-2xl border border-[#E0B400] bg-[#FFF3BF] p-4 text-[#5A4A00]">
-    <div className="text-[15px] font-extrabold">
-      ขั้นที่ 1 · หยิบฉลากเกินจากที่เก็บ
-    </div>
-    <div className="my-1 flex items-baseline gap-2 text-[#00263A]">
-      <span className="text-6xl font-extrabold tabular-nums">
-        {reconcileCalculation.excessUsed}
-      </span>
-      <span className="text-lg font-extrabold">ชิ้น</span>
-    </div>
-    <p className="text-[13px]">
-      ล็อต {reconcilingOrder.lot_number?.trim() || "-"} เท่านั้น ตรวจวันที่บนฉลากก่อนใช้
-    </p>
-    {reconcilingOrder.good_a3 != null && (
-      <p className="mt-2 text-xs font-bold">
-        ออเดอร์นี้เคยบันทึกแล้ว ยอดนี้เป็นยอดรวม ถ้าหยิบไปแล้วไม่ต้องหยิบเพิ่ม
-      </p>
-    )}
-    {reconcileCalculation.excessBoxPlan.fullyCovered && (
-      <p className="mt-2 rounded-lg bg-[#E6F8F4] p-2 text-sm font-bold text-[#006B5C]">
-        ฉลากเกินพอทั้งออเดอร์ ไม่ต้องตัดกระดาษสำหรับยอดสั่ง
-      </p>
-    )}
-  </div>
-)}
+            {reconcileCalculation.excessBoxPlan.showUseBlock && (
+              <div className="rounded-2xl border border-[#E0B400] bg-[#FFF3BF] p-4 text-[#5A4A00]">
+                <div className="text-[15px] font-extrabold">
+                  ขั้นที่ 1 · หยิบฉลากเกินจากที่เก็บ
+                </div>
+                <div className="my-1 flex items-baseline gap-2 text-[#00263A]">
+                  <span className="text-6xl font-extrabold tabular-nums">
+                    {reconcileCalculation.excessUsed}
+                  </span>
+                  <span className="text-lg font-extrabold">ชิ้น</span>
+                </div>
+                <p className="text-[13px]">
+                  ล็อต {reconcilingOrder.lot_number?.trim() || "-"} เท่านั้น
+                  ตรวจวันที่บนฉลากก่อนใช้
+                </p>
+                {reconcilingOrder.good_a3 != null && (
+                  <p className="mt-2 text-xs font-bold">
+                    ออเดอร์นี้เคยบันทึกแล้ว ยอดนี้เป็นยอดรวม
+                    ถ้าหยิบไปแล้วไม่ต้องหยิบเพิ่ม
+                  </p>
+                )}
+                {reconcileCalculation.excessBoxPlan.fullyCovered && (
+                  <p className="mt-2 rounded-lg bg-[#E6F8F4] p-2 text-sm font-bold text-[#006B5C]">
+                    ฉลากเกินพอทั้งออเดอร์ ไม่ต้องตัดกระดาษสำหรับยอดสั่ง
+                  </p>
+                )}
+              </div>
+            )}
 
-{reconcileCalculation.excessBoxPlan.showDateWarning && (
-  <div className="rounded-2xl border border-[#F2A370] bg-[#FFF0E7] p-4 text-[13px]">
-    <div className="mb-2 font-extrabold text-[#8A3B00]">⚠ วันที่ในคลังไม่ตรงกับออเดอร์</div>
-    <div className="grid grid-cols-[64px_1fr_1fr] gap-x-2 gap-y-1">
-      <span />
-      <b>ในคลัง</b>
-      <b>ออเดอร์</b>
-      <span className="text-slate-600">ผลิต</span>
-      <b className="text-[#8A3B00]">
-        {formatCalendarDateForSummary(reconcileCalculation.excessStockProductionDate || "")}
-      </b>
-      <span>{formatCalendarDateForSummary(reconcilingOrder.production_date)}</span>
-      <span className="text-slate-600">หมดอายุ</span>
-      <b className="text-[#8A3B00]">
-        {formatCalendarDateForSummary(reconcileCalculation.excessStockExpiryDate || "")}
-      </b>
-      <span>{formatCalendarDateForSummary(reconcilingOrder.expiry_date)}</span>
-    </div>
-  </div>
-)}
+            {reconcileCalculation.excessBoxPlan.showDateWarning && (
+              <div className="rounded-2xl border border-[#F2A370] bg-[#FFF0E7] p-4 text-[13px]">
+                <div className="mb-2 font-extrabold text-[#8A3B00]">
+                  ⚠ วันที่ในคลังไม่ตรงกับออเดอร์
+                </div>
+                <div className="grid grid-cols-[64px_1fr_1fr] gap-x-2 gap-y-1">
+                  <span />
+                  <b>ในคลัง</b>
+                  <b>ออเดอร์</b>
+                  <span className="text-slate-600">ผลิต</span>
+                  <b className="text-[#8A3B00]">
+                    {formatCalendarDateForSummary(
+                      reconcileCalculation.excessStockProductionDate || "",
+                    )}
+                  </b>
+                  <span>
+                    {formatCalendarDateForSummary(
+                      reconcilingOrder.production_date,
+                    )}
+                  </span>
+                  <span className="text-slate-600">หมดอายุ</span>
+                  <b className="text-[#8A3B00]">
+                    {formatCalendarDateForSummary(
+                      reconcileCalculation.excessStockExpiryDate || "",
+                    )}
+                  </b>
+                  <span>
+                    {formatCalendarDateForSummary(reconcilingOrder.expiry_date)}
+                  </span>
+                </div>
+              </div>
+            )}
 
-{reconcileCalculation.excessUsed > 0 && reconcileCalculation.target > 0 && (
-  <div className="rounded-2xl border border-slate-200 bg-white p-4">
-    <div className="mb-2 text-[13px] font-extrabold text-[#00263A]">
-      ยอดสั่ง {reconcileCalculation.target.toLocaleString()} ชิ้น มาจากไหน
-    </div>
-    <div className="flex h-3.5 overflow-hidden rounded-full bg-[#0057B8]">
-      <div
-        className="bg-[#B98F00]"
-        style={{
-          width: `${(reconcileCalculation.excessUsed / reconcileCalculation.target) * 100}%`,
-        }}
-      />
-    </div>
-    <div className="mt-2 flex justify-between text-sm font-extrabold">
-      <span className="text-[#6E5B00]">จากคลัง {reconcileCalculation.excessUsed}</span>
-      <span className="text-[#0057B8]">ผลิตใหม่ {reconcileCalculation.remainingTarget}</span>
-    </div>
-  </div>
-)}
+            {reconcileCalculation.excessUsed > 0 &&
+              reconcileCalculation.target > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                  <div className="mb-2 text-[13px] font-extrabold text-[#00263A]">
+                    ยอดสั่ง {reconcileCalculation.target.toLocaleString()} ชิ้น
+                    มาจากไหน
+                  </div>
+                  <div className="flex h-3.5 overflow-hidden rounded-full bg-[#0057B8]">
+                    <div
+                      className="bg-[#B98F00]"
+                      style={{
+                        width: `${(reconcileCalculation.excessUsed / reconcileCalculation.target) * 100}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-2 flex justify-between text-sm font-extrabold">
+                    <span className="text-[#6E5B00]">
+                      จากคลัง {reconcileCalculation.excessUsed}
+                    </span>
+                    <span className="text-[#0057B8]">
+                      ผลิตใหม่ {reconcileCalculation.remainingTarget}
+                    </span>
+                  </div>
+                </div>
+              )}
 
-{reconcileCalculation.excessBoxPlan.showStockSummary && (
-  <div className="rounded-2xl border border-slate-200 bg-white p-4">
-    <div className="mb-2 text-[13px] font-extrabold text-[#00263A]">ยอดคลังฉลากเกิน (ชิ้น)</div>
-    <div className="grid grid-cols-4 gap-1.5 text-center">
-      {[
-        { label: "ก่อนบันทึก", value: reconcileCalculation.excessAvailable, cls: "bg-slate-100 text-[#00263A]" },
-        { label: "หยิบใช้", value: `−${reconcileCalculation.excessUsed}`, cls: "bg-[#FCEAEC] text-[#9B0B23]" },
-        { label: "เกินใหม่", value: `+${reconcileCalculation.excessQty}`, cls: "bg-[#E6F8F4] text-[#006B5C]" },
-        {
-          label: "หลังบันทึก",
-          value:
-            reconcileCalculation.excessAvailable -
-            reconcileCalculation.excessUsed +
-            reconcileCalculation.excessQty,
-          cls: "bg-[#00263A] text-white",
-        },
-      ].map((item) => (
-        <div key={item.label} className={`rounded-xl px-1 py-2 ${item.cls}`}>
-          <div className="text-xs">{item.label}</div>
-          <div className="text-xl font-extrabold">{item.value}</div>
-        </div>
-      ))}
-    </div>
-  </div>
-)}
-
-
+            {reconcileCalculation.excessBoxPlan.showStockSummary && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <div className="mb-2 text-[13px] font-extrabold text-[#00263A]">
+                  ยอดคลังฉลากเกิน (ชิ้น)
+                </div>
+                <div className="grid grid-cols-4 gap-1.5 text-center">
+                  {[
+                    {
+                      label: "ก่อนบันทึก",
+                      value: reconcileCalculation.excessAvailable,
+                      cls: "bg-slate-100 text-[#00263A]",
+                    },
+                    {
+                      label: "หยิบใช้",
+                      value: `−${reconcileCalculation.excessUsed}`,
+                      cls: "bg-[#FCEAEC] text-[#9B0B23]",
+                    },
+                    {
+                      label: "เกินใหม่",
+                      value: `+${reconcileCalculation.excessQty}`,
+                      cls: "bg-[#E6F8F4] text-[#006B5C]",
+                    },
+                    {
+                      label: "หลังบันทึก",
+                      value:
+                        reconcileCalculation.excessAvailable -
+                        reconcileCalculation.excessUsed +
+                        reconcileCalculation.excessQty,
+                      cls: "bg-[#00263A] text-white",
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className={`rounded-xl px-1 py-2 ${item.cls}`}
+                    >
+                      <div className="text-xs">{item.label}</div>
+                      <div className="text-xl font-extrabold">{item.value}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-3 pt-2 border-t border-slate-100">
               <button
@@ -4893,8 +5093,7 @@ const updateLateReason = async (order: OrderInterface) => {
                 type="button"
                 onClick={submitReconcile}
                 disabled={
-                  isSubmittingReconcile ||
-                  reconcileCalculation.excessBlocked
+                  isSubmittingReconcile || reconcileCalculation.excessBlocked
                 }
                 className="flex-1 bg-[#0057B8] hover:bg-[#004A9F] text-white py-3 rounded-xl font-bold text-xs shadow-md disabled:opacity-50 disabled:cursor-not-allowed transition duration-300"
               >
@@ -4907,20 +5106,20 @@ const updateLateReason = async (order: OrderInterface) => {
         </Modal>
       )}
 
-{expandedOrder && (
-  <OrderDetailModal
-    order={expandedOrder}
-    printText={detailPrint?.state === "ready" ? detailPrint.text : null}
-    formatDescription={
-      detailPrint && "formatDescription" in detailPrint
-        ? detailPrint.formatDescription
-        : null
-    }
-    printState={detailPrint?.state}
-    isAdmin={isAdmin}
-    onClose={() => setExpandedOrder(null)}
-  />
-)}
+      {expandedOrder && (
+        <OrderDetailModal
+          order={expandedOrder}
+          printText={detailPrint?.state === "ready" ? detailPrint.text : null}
+          formatDescription={
+            detailPrint && "formatDescription" in detailPrint
+              ? detailPrint.formatDescription
+              : null
+          }
+          printState={detailPrint?.state}
+          isAdmin={isAdmin}
+          onClose={() => setExpandedOrder(null)}
+        />
+      )}
 
       {showScrollTop && (
         <button
