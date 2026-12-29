@@ -5,6 +5,17 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { useDepartments } from "@/lib/useDepartments";
 
+const QA = "__qa__";
+const RED = "#b42318";
+const GREEN = "#067647";
+
+// ช่องบังคับกรอก: ว่าง = แดง, กรอกแล้ว = เขียว
+const fieldStyle = (filled: boolean): React.CSSProperties => ({
+  ...styles.input,
+  border: `2px solid ${filled ? GREEN : RED}`,
+  background: filled ? "#ecfdf3" : "#fef3f2",
+});
+
 export default function SelectDepartmentPage() {
   const router = useRouter();
   const {
@@ -17,6 +28,15 @@ export default function SelectDepartmentPage() {
   const [saving, setSaving] = useState(false);
   const [pendingQa, setPendingQa] = useState(false);
   const [message, setMessage] = useState("");
+  const [name, setName] = useState("");
+  const [employeeId, setEmployeeId] = useState("");
+  const [jobTitle, setJobTitle] = useState("");
+  const [currentDepartment, setCurrentDepartment] = useState("");
+  const [selected, setSelected] = useState("");
+  const [reviewing, setReviewing] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [missing, setMissing] = useState<string[]>([]);
+  const hasDepartment = currentDepartment !== "";
   const normalDepartments = departments.filter(
     (department) => !department.is_system,
   );
@@ -37,7 +57,7 @@ export default function SelectDepartmentPage() {
 
       const { data: profile, error: profileError } = await supabase
         .from("users")
-        .select("role, department")
+        .select("role, name, employee_id, job_title, department")
         .eq("id", user.id)
         .single();
 
@@ -52,15 +72,29 @@ export default function SelectDepartmentPage() {
         return;
       }
 
-      // ถ้ามีแผนกแล้ว ไม่ต้องเลือกซ้ำ
-      if (profile.department) {
+      if (!active) return;
+
+      setName(profile.name ?? "");
+      setEmployeeId(profile.employee_id ?? "");
+      setJobTitle(profile.job_title ?? "");
+      setCurrentDepartment(profile.department ?? "");
+
+      // ข้อมูลครบแล้ว ไม่ต้องกรอกซ้ำ
+      if (
+        profile.department &&
+        profile.name?.trim() &&
+        profile.employee_id?.trim() &&
+        profile.job_title?.trim()
+      ) {
         router.replace("/printer/dashboard");
         return;
       }
 
       const { data: request, error: requestError } = await supabase
         .from("qa_department_requests")
-        .select("id, status")
+        .select(
+          "id, status, requested_name, requested_employee_id, requested_job_title",
+        )
         .eq("user_id", user.id)
         .eq("status", "pending")
         .maybeSingle();
@@ -69,6 +103,13 @@ export default function SelectDepartmentPage() {
 
       if (!requestError && request) {
         setPendingQa(true);
+        // บันทึกครบแล้ว ให้ดูได้อย่างเดียว
+        if (request.requested_name && request.requested_employee_id) {
+          setName(request.requested_name);
+          setEmployeeId(request.requested_employee_id);
+          setJobTitle(request.requested_job_title ?? "");
+          setSaved(true);
+        }
       }
 
       setLoading(false);
@@ -81,42 +122,98 @@ export default function SelectDepartmentPage() {
     };
   }, [router]);
 
-  const chooseDepartment = async (department: string) => {
+  const saveProfile = async () => {
+    if (!name.trim() || !employeeId.trim() || !jobTitle.trim()) {
+      setMessage("กรุณากรอกชื่อ รหัสพนักงาน และตำแหน่งงาน");
+      return false;
+    }
+
     setSaving(true);
     setMessage("");
 
-    const { error } = await supabase.rpc(
-      "choose_google_department",
-      {
-        p_department: department,
-      },
-    );
+    const { error } = await supabase.rpc("complete_google_profile", {
+      p_name: name.trim(),
+      p_employee_id: employeeId.trim(),
+      p_job_title: jobTitle.trim(),
+    });
 
     if (error) {
       setMessage(error.message);
       setSaving(false);
-      return;
+      return false;
     }
 
-    router.replace("/printer/dashboard");
+    return true;
   };
 
+  const needsChoice = !hasDepartment && !pendingQa;
+
+  const departmentLabel = () => {
+    if (selected === QA) return "QA ประกันคุณภาพ (รออนุมัติจาก Moderator)";
+    if (pendingQa) return "QA ประกันคุณภาพ (รออนุมัติ)";
+
+    const value = currentDepartment || selected;
+    const found = departments.find((d) => d.value === value);
+    return found ? `[${found.code}] ${found.name}` : value;
+  };
+
+  const review = () => {
+    const items = [
+      !name.trim() && "ชื่อที่ใช้บนเว็บไซต์",
+      !employeeId.trim() && "รหัสพนักงาน",
+      !jobTitle.trim() && "ตำแหน่งงาน",
+      needsChoice && !selected && "แผนก",
+    ].filter((item): item is string => Boolean(item));
+
+    setMissing(items);
+    setMessage("");
+
+    if (items.length === 0) setReviewing(true);
+  };
+
+  // QA: เก็บข้อมูลไว้ในคำขอ ยังไม่บันทึกลงข้อมูลผู้ใช้
   const requestQa = async () => {
     setSaving(true);
     setMessage("");
 
-    const { error } = await supabase.rpc(
-      "request_google_qa_department",
-    );
+    const { error } = await supabase.rpc("request_google_qa_department", {
+      p_name: name.trim(),
+      p_employee_id: employeeId.trim(),
+      p_job_title: jobTitle.trim(),
+    });
+
+    setSaving(false);
 
     if (error) {
       setMessage(error.message);
-      setSaving(false);
       return;
     }
 
     setPendingQa(true);
-    setSaving(false);
+    setSaved(true);
+  };
+
+  const confirm = async () => {
+    if (!hasDepartment && (pendingQa || selected === QA)) {
+      await requestQa();
+      return;
+    }
+
+    if (!(await saveProfile())) return;
+
+    if (needsChoice) {
+      const { error } = await supabase.rpc("choose_google_department", {
+        p_department: selected,
+      });
+
+      if (error) {
+        setMessage(error.message);
+        setSaving(false);
+        return;
+      }
+    }
+
+    router.replace("/printer/dashboard");
   };
 
   const signOut = async () => {
@@ -134,25 +231,144 @@ export default function SelectDepartmentPage() {
     );
   }
 
+  if (saved) {
+    return (
+      <main style={styles.page}>
+        <section style={styles.card}>
+          <h1 style={styles.title}>ข้อมูลผู้ใช้งาน</h1>
+          <div role="status" style={styles.success}>
+            <strong>✓ ส่งคำขอแล้ว</strong>
+            <p style={styles.pendingText}>
+              กรุณารอ Moderator อนุมัติ เมื่ออนุมัติแล้วให้รีเฟรชหน้านี้
+            </p>
+          </div>
+          <dl style={styles.summary}>
+            <dt>ชื่อที่ใช้บนเว็บไซต์</dt>
+            <dd style={styles.value}>{name.trim()}</dd>
+            <dt>รหัสพนักงาน</dt>
+            <dd style={styles.value}>{employeeId.trim()}</dd>
+            <dt>ตำแหน่งงาน</dt>
+            <dd style={styles.value}>{jobTitle.trim() || "-"}</dd>
+            <dt>แผนก</dt>
+            <dd style={styles.value}>QA ประกันคุณภาพ (รออนุมัติ)</dd>
+          </dl>
+          <button type="button" onClick={signOut} style={styles.logout}>
+            ออกจากระบบ
+          </button>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main style={styles.page}>
       <section style={styles.card}>
         <div>
-          <h1 style={styles.title}>เลือกหน่วยงาน</h1>
+          <h1 style={styles.title}>ข้อมูลผู้ใช้งาน</h1>
           <p style={styles.subtitle}>
-            กรุณาเลือกหน่วยงานก่อนเริ่มใช้งานระบบ
+            {hasDepartment
+              ? "กรุณากรอกชื่อและรหัสพนักงานก่อนเริ่มใช้งานระบบ"
+              : "กรอกชื่อและรหัสพนักงาน แล้วเลือกหน่วยงาน"}
           </p>
         </div>
 
-        {pendingQa ? (
+        <div role="alert" style={missing.length ? styles.alertError : styles.alert}>
+          {missing.length
+            ? `ยังกรอกข้อมูลไม่ครบ: ${missing.join(", ")}`
+            : needsChoice
+              ? "ต้องกรอกชื่อผู้ใช้ รหัสพนักงาน ตำแหน่งงาน และเลือกแผนก"
+              : "ต้องกรอกชื่อผู้ใช้ รหัสพนักงาน และตำแหน่งงาน"}
+        </div>
+
+        {reviewing ? (
+          <div style={styles.list}>
+            <strong>ตรวจสอบข้อมูลก่อนยืนยัน</strong>
+            <dl style={styles.summary}>
+              <dt>ชื่อที่ใช้บนเว็บไซต์</dt>
+              <dd style={styles.value}>{name.trim()}</dd>
+              <dt>รหัสพนักงาน</dt>
+              <dd style={styles.value}>{employeeId.trim()}</dd>
+              <dt>ตำแหน่งงาน</dt>
+              <dd style={styles.value}>{jobTitle.trim() || "-"}</dd>
+              <dt>แผนก</dt>
+              <dd style={styles.value}>{departmentLabel()}</dd>
+            </dl>
+            <button type="button" disabled={saving} onClick={confirm} style={styles.primary}>
+              {saving ? "กำลังบันทึก..." : "ยืนยันข้อมูล"}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setReviewing(false);
+                setMessage("");
+              }}
+              style={styles.button}
+            >
+              กลับไปแก้ไข
+            </button>
+          </div>
+        ) : (
+          <>
+        <label style={styles.label}>
+          <span>
+            ชื่อที่ใช้บนเว็บไซต์ <span style={styles.star}>*</span>
+          </span>
+          <input
+            value={name}
+            aria-invalid={!name.trim()}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={100}
+            autoComplete="name"
+            required
+            style={fieldStyle(name.trim() !== "")}
+          />
+        </label>
+
+        <label style={styles.label}>
+          <span>
+            รหัสพนักงาน <span style={styles.star}>*</span>
+          </span>
+          <input
+            value={employeeId}
+            aria-invalid={!employeeId.trim()}
+            onChange={(e) => setEmployeeId(e.target.value)}
+            maxLength={30}
+            autoComplete="off"
+            required
+            style={fieldStyle(employeeId.trim() !== "")}
+          />
+        </label>
+
+        <label style={styles.label}>
+          <span>
+            ตำแหน่งงาน <span style={styles.star}>*</span>
+          </span>
+          <input
+            value={jobTitle}
+            aria-invalid={!jobTitle.trim()}
+            onChange={(e) => setJobTitle(e.target.value)}
+            maxLength={100}
+            autoComplete="organization-title"
+            required
+            style={fieldStyle(jobTitle.trim() !== "")}
+          />
+        </label>
+
+        {pendingQa && (
           <div style={styles.pendingBox}>
             <strong>คำขอ QA อยู่ระหว่างรออนุมัติ</strong>
             <p style={styles.pendingText}>
               Moderator ต้องอนุมัติก่อนจึงจะได้รับสิทธิหน่วยงาน QA
             </p>
           </div>
-        ) : (
+        )}
+
+        {needsChoice && (
           <div style={styles.list}>
+            <strong style={{ color: selected ? GREEN : RED }}>
+              เลือกแผนก * {selected ? "(เลือกแล้ว)" : "(ยังไม่ได้เลือก)"}
+            </strong>
             {departmentsError ? (
               <p style={styles.error}>
                 ไม่สามารถโหลดรายการหน่วยงานได้ กรุณาลองใหม่อีกครั้ง
@@ -160,31 +376,45 @@ export default function SelectDepartmentPage() {
             ) : departmentsLoading ? (
               <p>กำลังโหลดรายการหน่วยงาน...</p>
             ) : (
-              normalDepartments.map((department) => (
-              <button
-                key={department.id}
-                type="button"
-                disabled={saving || departmentsError !== null}
-                onClick={() => chooseDepartment(department.value)}
-                style={styles.button}
-              >
-                [{department.code}] {department.name}
-              </button>
-              ))
+              <>
+                {normalDepartments.map((department) => (
+                  <button
+                    key={department.id}
+                    type="button"
+                    aria-pressed={selected === department.value}
+                    onClick={() => setSelected(department.value)}
+                    style={selected === department.value ? styles.selected : styles.button}
+                  >
+                    {selected === department.value && "✓ "}
+                    [{department.code}] {department.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  aria-pressed={selected === QA}
+                  onClick={() => setSelected(QA)}
+                  style={selected === QA ? styles.selected : styles.button}
+                >
+                  {selected === QA && "✓ "}QA ประกันคุณภาพ
+                  <span style={styles.qaNote}>
+                    ต้องได้รับการอนุมัติจาก Moderator
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+            {missing.length > 0 && (
+              <p role="alert" style={styles.error}>
+                กรุณากรอก/เลือก: {missing.join(", ")}
+              </p>
             )}
 
-            <button
-              type="button"
-              disabled={saving || departmentsLoading || departmentsError !== null}
-              onClick={requestQa}
-              style={styles.qaButton}
-            >
-              QA ประกันคุณภาพ
-              <span style={styles.qaNote}>
-                ต้องได้รับการอนุมัติจาก Moderator
-              </span>
+            <button type="button" onClick={review} style={{ ...styles.primary, marginTop: "20px" }}>
+              ตรวจสอบข้อมูล
             </button>
-          </div>
+          </>
         )}
 
         {message && (
@@ -235,6 +465,23 @@ const styles: Record<string, React.CSSProperties> = {
     color: "#667085",
   },
 
+  label: {
+    display: "grid",
+    gap: "6px",
+    marginBottom: "16px",
+  },
+
+  input: {
+    width: "100%",
+    boxSizing: "border-box",
+    minHeight: "48px",
+    padding: "10px 14px",
+    border: "1px solid #d0d5dd",
+    borderRadius: "12px",
+    fontSize: "1rem",
+    fontFamily: "inherit",
+  },
+
   list: {
     display: "grid",
     gap: "12px",
@@ -252,21 +499,72 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
   },
 
-  qaButton: {
+  selected: {
     width: "100%",
-    minHeight: "68px",
+    minHeight: "54px",
     padding: "12px 16px",
-    border: "1px solid #3157d5",
+    border: "2px solid #067647",
     borderRadius: "12px",
-    background: "#eef3ff",
+    background: "#ecfdf3",
+    fontSize: "1rem",
+    fontWeight: 600,
+    fontFamily: "inherit",
+    cursor: "pointer",
+  },
+
+  primary: {
+    width: "100%",
+    minHeight: "54px",
+    border: 0,
+    borderRadius: "12px",
+    background: "#3157d5",
+    color: "#fff",
     fontSize: "1rem",
     fontFamily: "inherit",
     cursor: "pointer",
-    display: "grid",
-    gap: "3px",
+  },
+
+  alert: {
+    padding: "12px 16px",
+    marginBottom: "20px",
+    borderRadius: "12px",
+    background: "#fff7e6",
+    border: "1px solid #ffd591",
+  },
+
+  alertError: {
+    padding: "12px 16px",
+    marginBottom: "20px",
+    borderRadius: "12px",
+    background: "#fef3f2",
+    border: "1px solid #b42318",
+    color: "#b42318",
+  },
+
+  success: {
+    margin: "20px 0",
+    padding: "16px",
+    borderRadius: "12px",
+    background: "#ecfdf3",
+    border: "1px solid #067647",
+    color: "#067647",
+  },
+
+  summary: {
+    margin: 0,
+  },
+
+  value: {
+    margin: "0 0 12px",
+    fontWeight: 600,
+  },
+
+  star: {
+    color: "#b42318",
   },
 
   qaNote: {
+    display: "block",
     fontSize: "0.75rem",
     color: "#667085",
   },

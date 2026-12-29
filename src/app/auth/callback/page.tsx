@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { needsGoogleOnboarding } from "@/lib/googleProfile";
 
 export default function AuthCallbackPage() {
   const router = useRouter();
@@ -36,7 +37,7 @@ export default function AuthCallbackPage() {
 
         const { data: profile, error: profileError } = await supabase
           .from("users")
-          .select("id, role, department")
+          .select("id, role, name, employee_id, job_title, department")
           .eq("id", user.id)
           .maybeSingle();
 
@@ -101,7 +102,7 @@ export default function AuthCallbackPage() {
           return;
         }
 
-        if (profile.role === "user" && !profile.department) {
+        if (needsGoogleOnboarding(user, profile)) {
           router.replace("/select-department");
           return;
         }

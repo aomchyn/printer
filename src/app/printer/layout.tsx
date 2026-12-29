@@ -2,6 +2,7 @@
 
 import { isCareerMetricsModerator } from "@/lib/careerMetricsAccess";
 import { supabase } from "@/lib/supabase";
+import { needsGoogleOnboarding } from "@/lib/googleProfile";
 import { Loader2, Menu, Printer } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -100,6 +101,8 @@ export default function PrinterLayout({ children }: PrinterLayoutProps) {
 
         router.replace("/login");
         return;
+      } else if (needsGoogleOnboarding(session.user, data)) {
+        router.replace("/select-department");
       } else if (
         pathname.startsWith("/printer/career-metrics") &&
         !isCareerMetricsModerator(data.role)

@@ -9,6 +9,9 @@ type QaRequest = {
   id: string;
   user_id: string;
   requested_at: string;
+  requested_name: string | null;
+  requested_employee_id: string | null;
+  requested_job_title: string | null;
 };
 
 type RequestUser = {
@@ -42,7 +45,9 @@ export default function QaApprovalPanel({ currentUserRole }: Props) {
     try {
       const { data: requestRows, error: requestError } = await supabase
         .from("qa_department_requests")
-        .select("id, user_id, requested_at")
+        .select(
+          "id, user_id, requested_at, requested_name, requested_employee_id, requested_job_title",
+        )
         .eq("status", "pending")
         .order("requested_at", { ascending: true });
 
@@ -101,7 +106,7 @@ export default function QaApprovalPanel({ currentUserRole }: Props) {
       icon: approve ? "question" : "warning",
       title: approve ? "อนุมัติคำขอ QA?" : "ปฏิเสธคำขอ QA?",
       text: request.user
-        ? `${request.user.name} (${request.user.email})`
+        ? `${request.requested_name ?? request.user.name} รหัส ${request.requested_employee_id ?? "-"} (${request.user.email})`
         : "คำขอนี้",
       showCancelButton: true,
       confirmButtonText: approve ? "อนุมัติ" : "ปฏิเสธ",
@@ -209,7 +214,17 @@ export default function QaApprovalPanel({ currentUserRole }: Props) {
               >
                 <div className="min-w-0">
                   <div className="font-bold text-[13.5px] text-[#0f1e3d] truncate">
-                    {request.user?.name ?? "ไม่พบชื่อผู้ใช้"}
+                    {request.requested_name ??
+                      request.user?.name ??
+                      "ไม่พบชื่อผู้ใช้"}
+                  </div>
+
+                  <div className="text-[12px] text-slate-700 mt-0.5">
+                    รหัสพนักงาน: {request.requested_employee_id ?? "ยังไม่ได้กรอก"}
+                  </div>
+
+                  <div className="text-[12px] text-slate-700 mt-0.5">
+                    ตำแหน่งงาน: {request.requested_job_title ?? "-"}
                   </div>
 
                   <div className="text-[12px] text-slate-500 truncate mt-0.5">
@@ -235,7 +250,11 @@ export default function QaApprovalPanel({ currentUserRole }: Props) {
 
                   <button
                     type="button"
-                    disabled={busy || reviewingId !== null}
+                    disabled={
+                      busy ||
+                      reviewingId !== null ||
+                      !request.requested_employee_id
+                    }
                     onClick={() => reviewRequest(request, true)}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 text-white text-[12px] font-bold hover:bg-blue-500 shadow-sm disabled:opacity-50"
                   >
