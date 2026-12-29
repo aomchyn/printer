@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Swal from "sweetalert2";
 import { supabase } from "@/lib/supabase";
 import { useDepartments } from "@/lib/useDepartments";
 
@@ -15,6 +16,24 @@ const fieldStyle = (filled: boolean): React.CSSProperties => ({
   border: `2px solid ${filled ? GREEN : RED}`,
   background: filled ? "#ecfdf3" : "#fef3f2",
 });
+
+// รหัสพนักงาน: ตัวเลขเท่านั้น
+const onlyDigits = (value: string) => value.replace(/[^0-9]/g, "");
+// ตำแหน่งงาน: ตัวอักษรไทย/อังกฤษ (รวมสระ วรรณยุกต์) และเว้นวรรค
+const onlyLetters = (value: string) => value.replace(/[^\p{L}\p{M} ]/gu, "");
+const isDigits = (value: string) =>
+  value.trim() !== "" && onlyDigits(value.trim()) === value.trim();
+const isLetters = (value: string) =>
+  value.trim() !== "" && onlyLetters(value.trim()) === value.trim();
+
+const showAlert = (icon: "warning" | "error", title: string, text: string) =>
+  Swal.fire({
+    icon,
+    title,
+    text,
+    confirmButtonText: "ตกลง",
+    confirmButtonColor: "#3157d5",
+  });
 
 export default function SelectDepartmentPage() {
   const router = useRouter();
@@ -124,7 +143,7 @@ export default function SelectDepartmentPage() {
 
   const saveProfile = async () => {
     if (!name.trim() || !employeeId.trim() || !jobTitle.trim()) {
-      setMessage("กรุณากรอกชื่อ รหัสพนักงาน และตำแหน่งงาน");
+      void showAlert("warning", "ข้อมูลไม่ครบ", "กรุณากรอกชื่อ รหัสพนักงาน และตำแหน่งงาน");
       return false;
     }
 
@@ -138,12 +157,17 @@ export default function SelectDepartmentPage() {
     });
 
     if (error) {
-      setMessage(error.message);
-      setSaving(false);
+      await showSaveError(error.message);
       return false;
     }
 
     return true;
+  };
+
+  const showSaveError = async (text: string) => {
+    setSaving(false);
+    await showAlert("error", "บันทึกข้อมูลไม่สำเร็จ", text);
+    setReviewing(false);
   };
 
   const needsChoice = !hasDepartment && !pendingQa;
@@ -160,15 +184,20 @@ export default function SelectDepartmentPage() {
   const review = () => {
     const items = [
       !name.trim() && "ชื่อที่ใช้บนเว็บไซต์",
-      !employeeId.trim() && "รหัสพนักงาน",
-      !jobTitle.trim() && "ตำแหน่งงาน",
+      !isDigits(employeeId) && "รหัสพนักงาน (ตัวเลขเท่านั้น)",
+      !isLetters(jobTitle) && "ตำแหน่งงาน (ตัวอักษรเท่านั้น)",
       needsChoice && !selected && "แผนก",
     ].filter((item): item is string => Boolean(item));
 
     setMissing(items);
     setMessage("");
 
-    if (items.length === 0) setReviewing(true);
+    if (items.length === 0) {
+      setReviewing(true);
+      return;
+    }
+
+    void showAlert("warning", "ข้อมูลยังไม่ครบ", `กรุณากรอก/เลือก: ${items.join(", ")}`);
   };
 
   // QA: เก็บข้อมูลไว้ในคำขอ ยังไม่บันทึกลงข้อมูลผู้ใช้
@@ -182,12 +211,12 @@ export default function SelectDepartmentPage() {
       p_job_title: jobTitle.trim(),
     });
 
-    setSaving(false);
-
     if (error) {
-      setMessage(error.message);
+      await showSaveError(error.message);
       return;
     }
+
+    setSaving(false);
 
     setPendingQa(true);
     setSaved(true);
@@ -207,8 +236,7 @@ export default function SelectDepartmentPage() {
       });
 
       if (error) {
-        setMessage(error.message);
-        setSaving(false);
+        await showSaveError(error.message);
         return;
       }
     }
@@ -267,8 +295,8 @@ export default function SelectDepartmentPage() {
           <h1 style={styles.title}>ข้อมูลผู้ใช้งาน</h1>
           <p style={styles.subtitle}>
             {hasDepartment
-              ? "กรุณากรอกชื่อและรหัสพนักงานก่อนเริ่มใช้งานระบบ"
-              : "กรอกชื่อและรหัสพนักงาน แล้วเลือกหน่วยงาน"}
+              ? "กรุณากรอกชื่อ รหัสพนักงาน และตำแหน่งงานก่อนเริ่มใช้งานระบบ"
+              : "กรอกชื่อ รหัสพนักงาน และตำแหน่งงาน แล้วเลือกหน่วยงาน"}
           </p>
         </div>
 
@@ -331,12 +359,14 @@ export default function SelectDepartmentPage() {
           </span>
           <input
             value={employeeId}
-            aria-invalid={!employeeId.trim()}
-            onChange={(e) => setEmployeeId(e.target.value)}
+            aria-invalid={!isDigits(employeeId)}
+            onChange={(e) => setEmployeeId(onlyDigits(e.target.value))}
+            inputMode="numeric"
+            placeholder="ตัวเลขเท่านั้น"
             maxLength={30}
             autoComplete="off"
             required
-            style={fieldStyle(employeeId.trim() !== "")}
+            style={fieldStyle(isDigits(employeeId))}
           />
         </label>
 
@@ -346,12 +376,13 @@ export default function SelectDepartmentPage() {
           </span>
           <input
             value={jobTitle}
-            aria-invalid={!jobTitle.trim()}
-            onChange={(e) => setJobTitle(e.target.value)}
+            aria-invalid={!isLetters(jobTitle)}
+            onChange={(e) => setJobTitle(onlyLetters(e.target.value))}
+            placeholder="ตัวอักษรเท่านั้น"
             maxLength={100}
             autoComplete="organization-title"
             required
-            style={fieldStyle(jobTitle.trim() !== "")}
+            style={fieldStyle(isLetters(jobTitle))}
           />
         </label>
 
@@ -404,12 +435,6 @@ export default function SelectDepartmentPage() {
             )}
           </div>
         )}
-
-            {missing.length > 0 && (
-              <p role="alert" style={styles.error}>
-                กรุณากรอก/เลือก: {missing.join(", ")}
-              </p>
-            )}
 
             <button type="button" onClick={review} style={{ ...styles.primary, marginTop: "20px" }}>
               ตรวจสอบข้อมูล
